@@ -1,20 +1,23 @@
 # ProofMeet Testing Phase Readiness — Implementation Plan
 
-**Date:** 2026-12-08
+**Date:** 2026-12-08 (revised 2026-12-09)
 **Based on:** `2026-12-08-testing-phase-readiness-design.md`
+**See also:** `2026-12-09-product-roadmap.md` for deferred items
 **Status:** Ready to build
 
 ---
 
 ## Overview
 
-Six phases to get ProofMeet from "paused for ten months" to "link sent to a tester." Phases 1 and 3 are diagnostic and may add work to later phases; everything else is a known quantity.
+Six phases and 25 steps to get ProofMeet from "paused for ten months" to "link sent to a tester." Phases 1 and 3 are diagnostic and may add work to later phases; everything else is a known quantity.
 
 **The demo moment is the end of Phase 3** — at that point the full loop has been proven against production with real data, and the remaining phases are tester enablement and paperwork.
 
-Production is already healthy (sync `HEALTHY`, 1,854 meetings, last run 23h before the design check), so this is verification plus a small number of correctness fixes — not a rescue.
+Production is already healthy (sync `HEALTHY`, 1,854 meetings, last run 23h before the design check), so this is verification plus a set of correctness fixes — not a rescue.
 
-**Estimated effort:** Phases 0–2 roughly a day; Phase 3 depends on scheduling a live test meeting; Phases 4–5 roughly a day.
+**Revised 2026-12-09** after feedback from a US law enforcement contact. Three items were pulled into Phase 2 — the video engagement fix (Step 10), optional topic capture (Step 11), and email with direct-to-PO delivery (Step 12, reversing the earlier decision to defer email). Everything else from that call went to the roadmap.
+
+**Estimated effort:** Phases 0–2 roughly two to three days, now that email and a migration are included; Phase 3 depends on scheduling a live test meeting; Phases 4–5 roughly a day.
 
 ---
 
@@ -210,26 +213,87 @@ Replace the hardcoded field with the derived variable and delete the now-false `
 
 **Done when:** `grep -n SMART README.md` returns nothing in a feature-claim context.
 
-### Step 10 — Soften email promises in the UI
+### Step 10 — Fix the engagement score's video factor
 
-Email has never worked: `emailService.ts:30` short-circuits to `[EMAIL MOCK]` whenever `SENDGRID_API_KEY` is unset, and the SendGrid call is still commented out behind a `TODO` at lines 37-39. Separately, no cron drains the digest queue — `initializeCronJobs` (`cronService.ts:108-128`) schedules only the meeting sync, leaving 14 digests PENDING since 2025-12-29 with `retryCount: 0`.
+Added 2026-12-09. The audio/video subscore carries a **0.50 weight — the heaviest factor** (`engagementDetection.ts:47`) — and is permanently zero, because lines 195-196 read `e.data?.videoActive` / `e.data?.audioActive`, fields **nothing in the codebase ever writes**. The webhook writes `type: 'VIDEO_ON'` with `data: { participantName, participantEmail, zoomUserId }` (`zoom-webhooks.ts:759-767`). So `NO_VIDEO` is flagged on every record and `PRESENT_AND_ENGAGED` is unreachable.
 
-Building email is explicitly out of scope. Instead:
+**Do not simply repoint those lines at `type === 'VIDEO_ON'`.** That matches the correct reader in `courtCardService.ts:583`, but leaves the score equally broken — Zoom probably never sends `participant_video_on` at all, so there would be no events to find and `videoActive` would stay false forever.
 
-```bash
-grep -rniE "email (sent|notification)|check your (email|inbox)|we'?ll email|verification email|daily digest" frontend/src
+**Edit `backend/src/services/engagementDetection.ts`** to make video state three-valued:
+
+| State | Condition | Scoring |
+|---|---|---|
+| `ON` | any `type === 'VIDEO_ON'` | Full AV credit |
+| `OFF` | `VIDEO_OFF` present, no `VIDEO_ON` | No credit; `NO_VIDEO` flag justified |
+| `UNKNOWN` | no video events at all | **Drop the AV weight and renormalise the remaining weights; raise no flag** |
+
+The `UNKNOWN` branch is the point of this step. Scoring someone zero on a 50%-weighted factor because Zoom does not emit an event is a false negative that makes genuine attendees look disengaged. Mirrors `courtCardService.ts:659`, which already treats missing video events as UNKNOWN rather than asserting absence.
+
+Apply the same correction to `digitalSignatureService.ts:558`, which repeats the broken `data.videoActive` pattern.
+
+**Done when:** `npm run build` passes; a record with no video events scores without an AV penalty and carries no `NO_VIDEO` flag; a record with `VIDEO_ON` events receives full AV credit.
+
+### Step 11 — Add optional topic and reflection capture
+
+Added 2026-12-09. Directly addresses the "radio on" problem — participants who leave Zoom running in the background and request verification without knowing the topic or speaker. Depends on no Zoom capability.
+
+**Migration.** Add two nullable columns to `AttendanceRecord` in `backend/prisma/schema.prisma`:
+
+```prisma
+meetingTopic          String?
+participantReflection String?
 ```
 
-Soften or remove each hit so the product makes no promise it cannot keep. Leave the backend untouched.
+```bash
+cd backend && npx prisma migrate dev --name add_participant_topic_and_reflection
+```
 
-**Done when:** no authenticated UI copy tells a user to expect an email.
+**Backend.** Accept both as optional body fields on `POST /api/participant/leave-meeting` (`participant.ts:594`) and persist them. Never reject the request when they are absent.
 
-### Step 11 — Deploy Phase 2
+**Frontend.** Prompt for both in the leave-meeting flow:
+- "What was the topic, or who was the speaker?"
+- "What did you get from this meeting?"
+
+Both skippable, with a visible skip path — not a dialog the user has to defeat.
+
+**Display.** Render on the court card PDF (`pdfGenerator.ts`) and the Court Rep dashboard.
+
+**Must not affect compliance.** Do not feed either field into scoring, validation, or fraud rules. It is self-reported free text; treating it as evidence is the same overclaim Step 8 removes. Its value is that it makes "radio on" effortful and gives a PO a follow-up question to ask.
+
+**Done when:** a participant can leave with both fields filled, with one filled, or with neither, and all three produce a valid court card — with the text shown when present.
+
+### Step 12 — Build email transport and PO delivery
+
+Added 2026-12-09, reversing the original decision to leave email out of scope. A law-enforcement contact identified direct-to-PO delivery as the thing he already does manually and values most.
+
+**Dependency: a SendGrid account, API key, and verified sender domain or address.** The only hard external dependency in this plan. Everything else in Step 12 is blocked until it exists.
+
+**Transport.** Edit `backend/src/services/emailService.ts`:
+- Install `@sendgrid/mail`
+- Implement the call sketched in the comment at lines 37-39
+- Change the line 30 short-circuit so the mock applies only when `SENDGRID_API_KEY` is **absent**, keeping local development credential-free. Drop `NODE_ENV === 'development'` as a mock trigger, or local testing against a real key becomes impossible.
+
+**Scheduling.** `processPendingDigests()` already exists (`emailService.ts:243`) and already does the work — nothing calls it on a schedule. Edit `backend/src/services/cronService.ts` to add a daily digest job to `initializeCronJobs` (lines 108-128), running after the 02:00 sync — `0 3 * * *`.
+
+**Skip the backlog first.** 14 digests have been PENDING since 2025-12-29. Mark them skipped **before** enabling the cron, or the first successful run dumps a year of backdated reports into a Court Rep's inbox:
+
+```sql
+UPDATE "DailyDigest" SET status = 'SKIPPED'
+WHERE status = 'PENDING' AND "digestDate" < '2026-12-01';
+```
+
+Confirm the table and status-enum names against `schema.prisma` before running, and prefer a one-off script in `backend/scripts/` over raw SQL against production.
+
+**Done when:** a real digest email arrives at a Court Rep address, the queue shows zero stale PENDING rows, and `/api/admin/digest-queue` stays clean after the next cron run.
+
+### Step 13 — Deploy Phase 2
 
 ```bash
-git add -A && git commit -m "Derive verificationMethod from timeline; correct SMART and email claims"
+git add -A && git commit -m "Fix video engagement scoring, add topic capture, enable email delivery"
 git push origin main
 ```
+
+Set `SENDGRID_API_KEY` in Railway Variables before or alongside this deploy.
 
 **Done when:** Railway reports a successful deploy and `npm run readiness` still passes.
 
@@ -239,7 +303,7 @@ git push origin main
 
 Driven through Claude in Chrome against production, as a genuinely new user. Breakages are fixed in the order encountered.
 
-### Step 12 — Walk registration and the dashboards
+### Step 14 — Walk registration and the dashboards
 
 New Court Rep registration → dashboard loads; new Participant registration → dashboard loads; search and filter meetings.
 
@@ -247,7 +311,7 @@ New Court Rep registration → dashboard loads; new Participant registration →
 
 **Done when:** both roles can register and reach a working dashboard, and a deliberately wrong Court Rep email produces a comprehensible message.
 
-### Step 13 — Run a live Court Rep test meeting
+### Step 15 — Run a live Court Rep test meeting
 
 **Dependency: needs a second human, or two devices.** This is the one step that cannot be done alone or hurried.
 
@@ -257,7 +321,7 @@ This exercises finalization, the compliance thresholds (80% attendance, 40% acti
 
 **Done when:** a court card exists with correct duration and percentage, and its `verificationMethod` reflects real webhook data.
 
-### Step 14 — Settle the external-meeting webhook question
+### Step 16 — Settle the external-meeting webhook question
 
 The most consequential unknown in the project.
 
@@ -272,11 +336,11 @@ Also confirm the Zoom Marketplace app's webhook URL matches one of the two mount
 
 **Done when:** the answer is written into the spec and `SYSTEM_MEMORY_BANK.md`.
 
-### Step 15 — Check the `idleDurationMin` suspicion
+### Step 17 — Check the `idleDurationMin` suspicion
 
 `finalizationService.ts:100` hardcodes `const idleDurationMin = 0;`, so idle time may always report as none — resembling the video-tracking false positive fixed on 2026-01-28.
 
-Using the Step 13 record, check whether reported idle time matches observed behaviour. Fix only if genuinely wrong; this is unverified and may be deliberate.
+Using the Step 15 record, check whether reported idle time matches observed behaviour. Fix only if genuinely wrong; this is unverified and may be deliberate.
 
 **Done when:** either confirmed correct, or fixed and redeployed.
 
@@ -284,7 +348,7 @@ Using the Step 13 record, check whether reported idle time matches observed beha
 
 ## Phase 4 — Tester enablement
 
-### Step 16 — Invite-link onboarding
+### Step 18 — Invite-link onboarding
 
 Removes the chicken-and-egg where a participant must already know a registered Court Rep's email.
 
@@ -300,7 +364,7 @@ No backend change and no migration — this hits an endpoint that already works.
 
 **Done when:** opening the invite URL prefills and locks the Court Rep field, and registration succeeds through it.
 
-### Step 17 — "Report a problem" button
+### Step 19 — "Report a problem" button
 
 **Create `frontend/src/components/ReportProblemButton.tsx`** and render it from `Layout.tsx` inside the main content `Box` (line 103-113), so it appears on every authenticated page.
 
@@ -313,7 +377,7 @@ The second path is not optional. A tester on mobile without a configured mail cl
 
 **Done when:** the button appears on every authenticated page and produces a report containing all five context fields.
 
-### Step 18 — Deploy Phase 4
+### Step 20 — Deploy Phase 4
 
 ```bash
 git add -A && git commit -m "Add invite-link onboarding and in-app problem reporting"
@@ -328,30 +392,30 @@ Vercel auto-deploys the frontend from `main`.
 
 ## Phase 5 — Relaunch materials
 
-### Step 19 — Write the one-page quickstart
+### Step 21 — Write the one-page quickstart
 
 **Create `TESTER_QUICKSTART.md`.** The existing `FIELD_USER_GUIDE.md` is 17 KB covering three roles; a single tester should not have to find their path through it.
 
 One page: register via invite link → find a meeting → join → see your court card → report a problem. Plus a short **"What is not working yet"** section naming:
 
 - Email notifications are inactive — no digests or confirmations will arrive, and their absence is not a bug worth reporting
-- Whatever Step 14 determined about external-meeting tracking
+- Whatever Step 16 determined about external-meeting tracking
 
 Link to `FIELD_USER_GUIDE.md` as the detailed reference.
 
 **Done when:** a new tester can get from zero to a court card using only this page.
 
-### Step 20 — Correct the field guide
+### Step 22 — Correct the field guide
 
 **Edit `FIELD_USER_GUIDE.md`** — three changes:
 
-1. The external-meeting vs. test-meeting tracking distinction, per Step 14. It currently presents the two as equivalent.
+1. The external-meeting vs. test-meeting tracking distinction, per Step 16. It currently presents the two as equivalent.
 2. Invite-link registration, replacing "Ask your Court Representative for the Join URL" (line 99)
 3. The Report a Problem button, replacing the "email us" instruction
 
 **Done when:** no instruction in the guide contradicts live behaviour.
 
-### Step 21 — Set up uptime monitoring
+### Step 23 — Set up uptime monitoring
 
 `/api/admin/sync-health` already returns **503 on CRITICAL** specifically so an external monitor can watch it — recommended in `SYSTEM_MEMORY_BANK.md` but never set up. A sync failure mid-test would look to the tester like a broken product.
 
@@ -367,7 +431,7 @@ The query-param form exists because `requireAdminSecret` accepts it (`admin.ts:1
 
 **Done when:** the monitor reports green and a deliberately bad secret produces an alert.
 
-### Step 22 — Rewrite the memory bank
+### Step 24 — Rewrite the memory bank
 
 **Edit `SYSTEM_MEMORY_BANK.md`.** It is sync-focused and silent on attendance tracking, which is precisely why the two-path distinction was lost over ten months.
 
@@ -379,7 +443,7 @@ Corrections:
 
 New section recording what cost real time to establish and is not evident from the code:
 
-- The two tracking paths — browser activity vs. Zoom webhook — and that webhooks only arrive for meetings on the ProofMeet Zoom account, plus the Step 14 verdict
+- The two tracking paths — browser activity vs. Zoom webhook — and that webhooks only arrive for meetings whose host is in our account or has installed our app, plus the Step 16 verdict
 - That email is entirely mocked (`emailService.ts:30`) and no cron drains the digest queue
 - That SMART Recovery sync is an unimplemented stub
 - That `verificationMethod` was hardcoded, and which fraud rule that silently disabled
@@ -387,7 +451,7 @@ New section recording what cost real time to establish and is not evident from t
 
 **Done when:** a reader picking this up cold in six months can orient from this file alone.
 
-### Step 23 — Commit and send the link
+### Step 25 — Commit and send the link
 
 ```bash
 git add -A && git commit -m "Add tester quickstart, correct field guide, update memory bank"
@@ -404,11 +468,13 @@ Run `npm run readiness` one final time, then send the tester their invite link a
 |---|---|
 | 2 | `ADMIN_SECRET_KEY` from Railway Variables — **already obtained** |
 | 3 | Choosing two passwords (8+ characters) |
-| 5, 11, 18, 23 | Railway / Vercel auto-deploy, 2–3 minutes each |
-| 13 | **A second human or second device**, and a scheduled 10-minute window |
-| 14 | A live external AA meeting at a convenient time |
-| 20 | Step 14's outcome |
-| 21 | An UptimeRobot account |
+| 5, 13, 20, 25 | Railway / Vercel auto-deploy, 2–3 minutes each |
+| 11 | A Prisma migration against the production database |
+| 12 | **A SendGrid API key (`SG.` prefix) and a verified sender identity.** SendGrid is now part of Twilio, so the account lives under Twilio's console. The hardest external dependency in the plan. |
+| 15 | **A second human or second device**, and a scheduled 10-minute window |
+| 16 | A live external AA meeting at a convenient time |
+| 22 | Step 16's outcome |
+| 23 | An UptimeRobot account |
 
 ---
 
@@ -423,7 +489,13 @@ Run `npm run readiness` one final time, then send the tester their invite link a
 - [ ] `MISSING_VERIFICATION_DATA` is demonstrably able to fire
 - [ ] Court cards show verification strength to a reader
 - [ ] `README.md` no longer advertises SMART Recovery
-- [ ] No UI copy promises an email
+- [ ] Video state is three-valued; a record with no video events carries no `NO_VIDEO` flag and no AV penalty
+- [ ] `digitalSignatureService.ts:558` no longer reads the never-written `data.videoActive`
+- [ ] `meetingTopic` and `participantReflection` migrated, captured optionally, shown on the court card, and feeding nothing in compliance
+- [ ] A real digest email delivered to a Court Rep address
+- [ ] The 14 stale PENDING digests marked skipped **before** the digest cron was enabled
+- [ ] `SENDGRID_API_KEY` set in Railway; the mock fallback still works without a key
+- [ ] No UI copy promises a notification the build cannot deliver
 - [ ] A Court Rep test meeting produced a correct court card and a downloadable PDF
 - [ ] The external-meeting webhook question is answered and written down
 - [ ] `idleDurationMin` either confirmed correct or fixed
@@ -435,3 +507,4 @@ Run `npm run readiness` one final time, then send the tester their invite link a
 - [ ] `SYSTEM_MEMORY_BANK.md` corrected and carrying the new findings
 - [ ] Tester has their invite link and the quickstart
 - [ ] **Post-test:** rotate `ADMIN_SECRET_KEY` in Railway, `backend/.env`, and the uptime monitor
+- [ ] **Post-test:** rotate the SendGrid credential, which also passed through conversation
