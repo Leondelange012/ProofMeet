@@ -18,7 +18,9 @@ Production is still live and responding as of 2026-12-08:
 | Frontend (Vercel) | HTTP 200 |
 | AA-Intergroup JSON feed | HTTP 200, 8.3 MB |
 | Local repo vs GitHub | In sync, clean working tree |
-| Meeting sync health | Unverified — requires `ADMIN_SECRET_KEY` |
+| Meeting sync health | `HEALTHY` — last sync 2026-12-08 02:00 UTC, 23.2h before check |
+| Meeting directory | 1,854 meetings (AA 1,657 / NA 197 / SMART 0) |
+| Users / attendance / court cards | 7 (2 Court Reps, 5 Participants) / 6 / 6 |
 
 This is therefore a **verify-and-relaunch**, not a rescue. The scope is to confirm the live system works end to end, fix only what genuinely blocks a tester, and hand over a link.
 
@@ -30,25 +32,51 @@ This is therefore a **verify-and-relaunch**, not a rescue. The scope is to confi
 
 ---
 
-## Findings from code review
+## Findings
 
-Six issues were identified by reading the codebase. They are **candidates**, not a confirmed work list — Phase 1 and Phase 3 are diagnostic and determine which are real.
+### Resolved by live inspection
 
-1. **Sync freshness is unverified.** The sync cron fires daily at 02:00 (`cronService.ts:18`), but nobody has confirmed it ran during the ten-month pause. Meeting search is a participant's first action; a stale or empty directory is the failure mode that makes the entire product look broken.
+**Sync freshness — NOT a problem.** This was the single biggest worry, and production answered it directly. `/api/admin/sync-health` reports `HEALTHY`, with the last sync at 2026-12-08 02:00 UTC — 23.2 hours before the check. The daily cron (`cronService.ts:18`) has been running faithfully throughout the ten-month pause. 1,854 meetings are present, all with Zoom URLs and `hasProofCapability`. The tester-facing directory is current.
 
-2. **Registration chicken-and-egg.** Participant registration requires the email of an already-registered Court Rep (`auth-v2.ts:216-232`). A tester who picks "Participant" first receives a 404 with no path forward.
+The readiness check still covers sync, for ongoing monitoring during the test window. But no remedial work is needed, and these numbers serve as the known-good baseline.
 
-3. **External-meeting attendance may not be Zoom-verified.** See the dedicated section below. This is the most significant finding.
+### Confirmed defects
 
-4. **No in-app feedback path.** The field guide instructs testers to send email. Reports are lost, and those that arrive lack the context needed to act on them.
+1. **`verificationMethod` is hardcoded, which disables a fraud check.** `finalizationService.ts:130` writes `verificationMethod: 'ZOOM_WEBHOOK'` on every finalized record regardless of whether any Zoom webhook ever fired — the comment reads `// Changed from SCREEN_ACTIVITY`. `fraudDetection.ts:154-164` defines a `MISSING_VERIFICATION_DATA` rule, described as *"No Zoom webhook data received"*, whose check is `verificationMethod !== 'BOTH' && !== 'ZOOM_WEBHOOK' && totalDurationMin > 15`. Because finalization always writes `ZOOM_WEBHOOK`, **that rule can never fire.** The safeguard built for exactly this case is switched off by a hardcoded label, and a court card can assert Zoom-verified attendance for a meeting where no Zoom data was received. Scheduled for Phase 2.
 
-5. **Two security gates are stubbed out.** `isApprovedCourtDomain()` hard-returns `true` (`auth-v2.ts:44-47`), and email verification is commented out with `isEmailVerified: true` hardcoded (`auth-v2.ts:138-149`). Anyone can currently register as a Court Representative. Appropriate for testing; a pre-launch blocker.
+2. **Email has never worked at all.** `emailService.ts:30` short-circuits to `[EMAIL MOCK]` log output whenever `NODE_ENV === 'development'` **or** `SENDGRID_API_KEY` is unset, and the real SendGrid call remains commented out behind a `TODO` (lines 37-39). No verification email, Court Rep daily digest, or participant attendance confirmation has ever been delivered.
 
-6. **Local development is broken.** Project files are dehydrated OneDrive cloud placeholders. `node` cannot read `backend/package.json`, which blocks every local command.
+3. **No cron drains the digest queue.** `initializeCronJobs` (`cronService.ts:108-128`) schedules only the meeting sync. `/api/admin/send-daily-digests` is a manual-only trigger, so the queue accumulates indefinitely: 14 digests are PENDING, the oldest dated 2025-12-29, every one with `sentAt: null` and `retryCount: 0` — confirming no send was ever attempted. Independent of finding 2; both would need fixing for digests to work.
+
+4. **SMART Recovery returns zero meetings.** The directory holds AA 1,657 and NA 197, but **SMART 0** — while `README.md` advertises SMART Recovery and the search UI offers it as a filter. A tester who filters by SMART gets an empty list and reasonably reports it as a bug.
+
+5. **Registration chicken-and-egg.** Participant registration requires the email of an already-registered Court Rep (`auth-v2.ts:216-232`). A tester who picks "Participant" first receives a 404 with no path forward.
+
+6. **No in-app feedback path.** The field guide instructs testers to send email. Reports are lost, and those that arrive lack the context needed to act on them.
+
+### Known and deliberately deferred
+
+7. **Two security gates are stubbed out.** `isApprovedCourtDomain()` hard-returns `true` (`auth-v2.ts:44-47`), and email verification is commented out with `isEmailVerified: true` hardcoded (`auth-v2.ts:138-149`). Anyone can currently register as a Court Representative. Appropriate for testing; a pre-launch blocker. Note that finding 2 makes re-enabling email verification impossible until email transport exists.
+
+8. **Local development is broken.** Project files are dehydrated OneDrive cloud placeholders. `node` cannot read `backend/package.json`, which blocks every local command.
+
+### Unresolved, pending Phase 3
+
+9. **External-meeting attendance is probably not Zoom-verified.** See the dedicated section below.
+
+10. **`idleDurationMin` is hardcoded to zero.** `finalizationService.ts:100` sets `const idleDurationMin = 0;`, so idle time is always reported as none on that path. This resembles the video-tracking false positive fixed on 2026-01-28. Not yet traced; confirm during Phase 3 and fix only if real.
 
 ---
 
 ## The external-meeting attendance question
+
+The system has **two independent tracking paths**, and the distinction matters:
+
+**Path A — browser activity tracking.** `ActivityMonitor.tsx` runs inside the ProofMeet tab, listening to `mousemove`, `mousedown`, `scroll`, `touchstart` and `visibilitychange`, plus a tab-focus timer. It heartbeats to `POST /api/participant/track-activity`, and on sustained tab blur fires `leave-meeting-temp` / `rejoin-meeting`. This works for **any** meeting, but measures presence on a web page, not presence in a meeting.
+
+**Path B — Zoom webhooks.** `meeting.participant_joined` / `_left` / `_video_on` / `_video_off` arrive at `zoom-webhooks.ts`, are tagged `source: 'ZOOM_WEBHOOK'`, and carry Zoom's server-side timestamps. Far stronger evidence, and the reason the webhook integration was built.
+
+The open question is **when Path B is available**.
 
 `handleParticipantJoined` (`zoom-webhooks.ts:269-300`) looks up an `ExternalMeeting` by `zoomId` and then matches the attendee to a user **by email address**. The code is written as though Zoom webhooks arrive for the ~1,900 synced AA meetings.
 
@@ -68,6 +96,14 @@ Zero webhook-sourced events confirms the inference.
 - **Webhooks never arrive** — the product tracks court-ordered external meetings on the honor system. This does not block the tester round, but it changes what can truthfully be claimed about external meetings, and becomes the top post-test roadmap item. It must not be discovered by a court.
 
 Either way, `FIELD_USER_GUIDE.md` is corrected: it currently presents external-meeting tracking as equivalent to test-meeting tracking, and the tester should know which of the two they are evaluating.
+
+### Longer-term options, out of scope for this round
+
+Recorded so the reasoning is not lost:
+
+- **Zoom Meeting SDK (preferred).** Have the participant join the external meeting *inside* ProofMeet via the embedded Meeting SDK client. ProofMeet's own client then observes real join/leave and participant events without needing to own the meeting — genuine presence data for external meetings. Costs real integration work, and some hosts disable the web client or use waiting rooms.
+- **Host attestation (pragmatic).** The AA meeting secretary confirms attendance, mirroring how paper court cards already work, so courts already recognise it. A host-signature system existed and was removed (`docs/archive/HOST_SIGNATURE_REMOVAL_COMPLETE.md`); worth revisiting if that removal was about UX friction rather than principle.
+- **Observer bot (rejected).** Having ProofMeet join meetings as a silent participant is technically easiest but runs against AA anonymity traditions and would poison adoption. Not pursued.
 
 ---
 
@@ -130,7 +166,42 @@ Driven through Claude in Chrome against production, as a genuinely new user, in 
 
 ---
 
-## Component 3: Invite-link onboarding
+## Component 3: Phase 2 correctness fixes
+
+### 3a. Derive `verificationMethod` from the timeline
+
+Replace the hardcoded `verificationMethod: 'ZOOM_WEBHOOK'` at `finalizationService.ts:130` with a value derived from whether the record's `activityTimeline` actually contains events carrying `source: 'ZOOM_WEBHOOK'`:
+
+- Webhook events present → `ZOOM_WEBHOOK`
+- Browser activity only → `SCREEN_ACTIVITY`
+- Both → `BOTH`
+
+This is a correctness fix, not a feature. Two things follow from it for free:
+
+1. The `MISSING_VERIFICATION_DATA` fraud rule (`fraudDetection.ts:154-164`) becomes live again, flagging records over 15 minutes with no Zoom corroboration — which is what it was written to do.
+2. Court cards can distinguish *Zoom-verified* from *self-reported with activity monitoring*, which is the honest claim regardless of how finding 9 resolves.
+
+Court card rendering (`courtCardService.ts`) and the public verification view are checked for anywhere that presents verification strength, so the new distinction surfaces to a reader rather than only sitting in the database.
+
+**The 6 existing attendance records carry the old hardcoded label.** They are pre-existing test data, so they are left alone rather than back-filled — but they must not be used as reference examples when judging whether the fix works.
+
+### 3b. Stop advertising SMART Recovery
+
+`fetchSMARTMeetings()` (`meetingSyncService.ts:748-757`) is a stub that logs "not yet implemented (requires scraping)" and returns an empty array, which is why the directory holds zero SMART meetings. Rather than build a scraper, the claim is withdrawn: remove SMART from the participant search filter and from the `README.md` feature list. The stub and its call site stay, so the work is reinstated easily later.
+
+### 3c. Set expectations about email, rather than building it
+
+Given findings 2 and 3, making email work means implementing a transport (SendGrid account, API key, sender-domain verification) **and** adding a digest cron. That is a feature, not a blocker, and it is out of scope for this round.
+
+Instead the round is explicit about it:
+
+- The quickstart states that email notifications are inactive, so the tester knows not to wait for a digest and not to report its absence.
+- Any UI copy promising an email is softened or removed, so the product does not make a promise it cannot keep.
+- `SYSTEM_MEMORY_BANK.md` records that email is entirely mocked, which is non-obvious from the code and cost real time to establish.
+
+The Court Rep dashboard already shows attendance live, so the digest is a convenience rather than the only path to the data. If the tester turns out to be a Court Rep who depends on digests, this decision gets revisited.
+
+## Component 4: Invite-link onboarding
 
 The Court Rep dashboard surfaces a shareable registration URL:
 
@@ -146,7 +217,7 @@ This is preferred over alternatives because it is also the **correct product beh
 
 ---
 
-## Component 4: Feedback path
+## Component 5: Feedback path
 
 A floating **"Report a problem"** button in `Layout.tsx`, present on every authenticated page.
 
@@ -161,7 +232,7 @@ A stored `POST /api/feedback` endpoint with a `TesterFeedback` table was conside
 
 ---
 
-## Component 5: Relaunch materials
+## Component 6: Relaunch materials
 
 **One-page quickstart.** The existing `FIELD_USER_GUIDE.md` is 17 KB of plain text covering three roles; for a single tester the relevant parts are scattered among irrelevant ones. A new quickstart covers register via invite link → find a meeting → join → see your court card → report a problem, and links to the full guide as reference.
 
@@ -178,7 +249,14 @@ A stored `POST /api/feedback` endpoint with a `TesterFeedback` table was conside
 - Documents the env var as `ADMIN_SECRET`; the code reads `ADMIN_SECRET_KEY` (`admin.ts:18`)
 - Omits the `/system-health`, `/meeting-stats`, and `/test-meeting-apis` admin endpoints
 - Lines 323-326 reference four files deleted by the 2026-02-10 cleanup
-- Must be rewritten at the end to record the webhook finding — the single most valuable thing to leave behind
+- Is entirely sync-focused and says nothing about attendance tracking, which is why the Path A / Path B distinction was so easy to lose over ten months
+
+It gains a new section recording the findings that cost real time to establish and are not evident from reading the code:
+
+- The two tracking paths, and that Zoom webhooks only arrive for meetings on the ProofMeet Zoom account — plus the Phase 3 verdict
+- That email is entirely mocked (`emailService.ts:30`) and no cron drains the digest queue
+- That SMART Recovery sync is an unimplemented stub
+- That `verificationMethod` was hardcoded, and which fraud rule that silently disabled
 
 ---
 
@@ -186,14 +264,16 @@ A stored `POST /api/feedback` endpoint with a `TesterFeedback` table was conside
 
 | Phase | Work | Diagnostic? |
 |---|---|---|
-| 0 | Hydrate OneDrive files; create the Court Rep + Participant test accounts; obtain `ADMIN_SECRET_KEY` | No |
+| 0 | Hydrate OneDrive files; create the Court Rep + Participant test accounts (`ADMIN_SECRET_KEY` already obtained) | No |
 | 1 | Add `ZoomService.verifyCredentials()` + `GET /api/admin/zoom-health`; build and run `npm run readiness` | **Yes** |
-| 2 | Fix whatever Phase 1 flags | No |
-| 3 | Journey walk, including the webhook determination | **Yes** |
-| 4 | Invite links; Report a Problem button | No |
+| 2 | Known fixes: derive `verificationMethod` (3a), withdraw SMART (3b), email expectations (3c) — plus anything Phase 1 flags | No |
+| 3 | Journey walk, including the webhook determination and the `idleDurationMin` check | **Yes** |
+| 4 | Invite links (Component 4); Report a Problem button (Component 5) | No |
 | 5 | Quickstart; guide corrections; uptime monitor; memory bank rewrite | No |
 
-Phases 1 and 3 are explicitly allowed to change the Phase 2 work list. Discovering the real state is preferred over planning around an assumption.
+Phases 1 and 3 are explicitly allowed to add to the Phase 2 work list. Discovering the real state is preferred over planning around an assumption — as the sync finding demonstrated, where the largest assumed problem turned out not to exist at all.
+
+**Secret hygiene.** `ADMIN_SECRET_KEY` was shared in conversation during design, so it should be rotated in Railway once the test window closes. It is stored in `backend/.env` (gitignored) for the readiness script to read via `dotenv`, never committed.
 
 **Deployment ordering.** The readiness check runs against production, so the new `/api/admin/zoom-health` endpoint must be committed, pushed, and auto-deployed by Railway before that one check can pass. Every other check works against the currently deployed `v2.0.6` and can be run immediately — so the script is built and run first, with the Zoom row reporting as unavailable until the deploy lands.
 
@@ -203,8 +283,11 @@ Phases 1 and 3 are explicitly allowed to change the Phase 2 work list. Discoveri
 
 Named explicitly to prevent creep:
 
-- **Re-enabling email verification and court-domain gating.** Real pre-launch blockers, but actively helpful while testing. Post-test.
-- **Fixing external-meeting webhook verification**, if confirmed broken. Architectural; the tester round produces value without it.
+- **Implementing email transport.** SendGrid integration, sender-domain verification, and a digest-sending cron. A feature, and nothing in the tester journey depends on it. Component 3c sets expectations instead.
+- **Re-enabling email verification and court-domain gating.** Real pre-launch blockers, but actively helpful while testing — and email verification is blocked on email transport anyway. Post-test.
+- **Fixing external-meeting webhook verification**, if confirmed broken. Architectural; the tester round produces value without it. Options recorded above.
+- **Building a SMART Recovery scraper.** Component 3b withdraws the claim rather than implementing the feature.
+- **Back-filling `verificationMethod` on the 6 existing records.** Pre-existing test data, not worth a migration.
 - Automated test suite
 - SMS notifications, mobile app, bulk court-card downloads, advanced analytics
 
@@ -218,5 +301,7 @@ The testing phase is ready to launch when:
 2. A new user can register in either role and reach a working dashboard without manual intervention
 3. A Court Rep test meeting produces a court card with correct metrics, downloadable as a PDF
 4. The external-meeting webhook question is answered, and the field guide reflects the answer
-5. A tester can report a problem from inside the app, with context attached automatically
-6. An uptime monitor watches sync health for the duration of the test window
+5. `verificationMethod` reflects reality, and `MISSING_VERIFICATION_DATA` is demonstrably able to fire
+6. No part of the product advertises something that does not work — SMART filtering and email notifications included
+7. A tester can report a problem from inside the app, with context attached automatically
+8. An uptime monitor watches sync health for the duration of the test window
