@@ -48,7 +48,9 @@ The readiness check still covers sync, for ongoing monitoring during the test wi
 
 3. **No cron drains the digest queue.** `initializeCronJobs` (`cronService.ts:108-128`) schedules only the meeting sync. `/api/admin/send-daily-digests` is a manual-only trigger, so the queue accumulates indefinitely: 14 digests are PENDING, the oldest dated 2025-12-29, every one with `sentAt: null` and `retryCount: 0` — confirming no send was ever attempted. Independent of finding 2; both would need fixing for digests to work.
 
-4. **SMART Recovery returns zero meetings.** The directory holds AA 1,657 and NA 197, but **SMART 0** — while `README.md` advertises SMART Recovery and the search UI offers it as a filter. A tester who filters by SMART gets an empty list and reasonably reports it as a bug.
+4. **SMART Recovery is advertised but unimplemented — documentation only.** The directory holds AA 1,657 and NA 197, but **SMART 0**, because `fetchSMARTMeetings()` (`meetingSyncService.ts:748-757`) is a stub that logs "not yet implemented (requires scraping)" and returns an empty array. `README.md` advertises SMART Recovery at lines 12 and 45.
+
+   **Not a tester-visible bug.** An earlier draft of this spec claimed the search UI offers SMART as a filter that returns nothing. It does not: the dropdown is populated from `/api/participant/meetings/programs`, which returns only `distinct` programs actually present in the database (`participant.ts:195-213`, consumed at `MeetingPage.tsx:256`). With zero SMART meetings, SMART never appears as an option. The display label at `MeetingPage.tsx:633` is harmless dead code. The fix is therefore a README correction, not a UI change.
 
 5. **Registration chicken-and-egg.** Participant registration requires the email of an already-registered Court Rep (`auth-v2.ts:216-232`). A tester who picks "Participant" first receives a 404 with no path forward.
 
@@ -187,7 +189,9 @@ Court card rendering (`courtCardService.ts`) and the public verification view ar
 
 ### 3b. Stop advertising SMART Recovery
 
-`fetchSMARTMeetings()` (`meetingSyncService.ts:748-757`) is a stub that logs "not yet implemented (requires scraping)" and returns an empty array, which is why the directory holds zero SMART meetings. Rather than build a scraper, the claim is withdrawn: remove SMART from the participant search filter and from the `README.md` feature list. The stub and its call site stay, so the work is reinstated easily later.
+Rather than build a scraper, the claim is withdrawn: correct `README.md` lines 12 and 45 so they no longer advertise SMART Recovery as a supported program. The stub and its call site stay, so the work is reinstated easily later.
+
+No UI change is needed — per finding 4, the program dropdown is data-driven and already omits SMART. Scope is one file.
 
 ### 3c. Set expectations about email, rather than building it
 
