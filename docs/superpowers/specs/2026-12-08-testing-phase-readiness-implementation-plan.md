@@ -168,13 +168,29 @@ Exit `1` if any check FAILs, `0` otherwise, so the script can later serve as a c
 
 ### Step 7 — Run it and record the baseline
 
-Run `npm run readiness` and capture the output. Known-good values from the design check, for comparison:
+Run `npm run readiness` and capture the output.
 
-- Sync: `HEALTHY`, ~23h since last run
-- Meetings: 1,854 total — AA 1,657, NA 197, SMART 0
-- Users: 7 before Phase 0, 9 after
+**COMPLETED 2026-12-09 — baseline recorded. All 8 checks PASS, exit code 0:**
 
-**Any FAIL here becomes a Phase 2 step.** This is the point where the plan is allowed to grow.
+| Check | Result |
+|---|---|
+| Backend alive + DB | PASS — `v2.0.6`, Connected, 9 users |
+| Sync freshness | PASS — `HEALTHY`, 0.2h since last run |
+| Meeting volume | PASS — 1,819 total, all with proof capability (AA 1,622, NA 197) |
+| Upstream AA feed | PASS — HTTP 200, 8.4 MB |
+| Zoom credentials | PASS — account `csxjpAf5Ruml6T-ol_hJBQ` |
+| Webhook reachable | PASS — HTTP 400 at `/api/webhooks/zoom` (mounted; 400 is correct for an empty GET) |
+| Meeting search e2e | PASS — login + 5 meetings returned |
+| Frontend serving | PASS — HTTP 200 |
+
+**No failures, so Phase 2 gains no new steps.** Known work stands as Steps 8-13.
+
+Observations recorded for the memory bank (Step 24):
+
+- **Zoom credentials survived the ten-month pause.** This was a genuine dormancy risk and is now cleared.
+- **Every deploy triggers a full sync.** `initializeCronJobs(true)` (`index.ts:165`) runs an initial sync 30 seconds after startup, which is why freshness read 0.2h immediately after the Step 5 deploy. Harmless, but it means each Railway restart costs an 8.4 MB fetch and a ~2-minute sync.
+- **Meeting counts drift normally**: 1,854 → 1,818 → 1,819 across three runs on 2026-12-08/09. Treat the `MIN_AA_MEETINGS = 500` floor as the signal, not day-to-day movement.
+- **The local `.env` Zoom credentials are stale.** It holds `ZOOM_API_KEY` / `ZOOM_API_SECRET` (old JWT style), while the code reads `ZOOM_ACCOUNT_ID` / `ZOOM_CLIENT_ID` / `ZOOM_CLIENT_SECRET` (`zoomService.ts:10-12`). Production is correct; local Zoom calls would fail. Not blocking, since the readiness check targets production.
 
 **Done when:** every check passes, or each failure is written down as a new Phase 2 step.
 
