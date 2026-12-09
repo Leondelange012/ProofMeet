@@ -17,6 +17,7 @@
     "db:generate": "npx prisma generate",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "npx prisma studio",
+    "readiness": "tsx scripts/check-testing-readiness.ts",
     "db:clear-attendance": "tsx scripts/clear-attendance-data.ts",
     "fix-stale-meetings": "tsx scripts/fix-stale-meetings.ts",
     "force-refresh-db": "tsx scripts/force-refresh-db.ts",

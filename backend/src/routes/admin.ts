@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import { processPendingDigests } from '../services/emailService';
 import { syncAllMeetings, testMeetingAPIs } from '../services/meetingSyncService';
 import { checkSyncHealth, getSyncStatistics, checkMeetingExists } from '../services/syncMonitoringService';
+import { zoomService } from '../services/zoomService';
 
 const router = Router();
 
@@ -330,6 +331,32 @@ router.get('/sync-health', async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     logger.error('Admin sync health check error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Internal server error',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/zoom-health
+ * Verify Zoom API credentials are configured and currently valid.
+ * Returns 503 when they are not, matching /sync-health so an external
+ * uptime monitor can watch it the same way.
+ * MONITORING: Court Reps cannot create test meetings if this fails.
+ */
+router.get('/zoom-health', async (req: Request, res: Response) => {
+  try {
+    logger.info('Admin triggered: Zoom credential check');
+
+    const result = await zoomService.verifyCredentials();
+
+    res.status(result.ok ? 200 : 503).json({
+      success: result.ok,
+      data: result,
+    });
+  } catch (error: any) {
+    logger.error('Admin zoom health check error:', error);
     res.status(500).json({
       success: false,
       error: 'Internal server error',

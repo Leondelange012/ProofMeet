@@ -86,6 +86,70 @@ class ZoomService {
   }
 
   /**
+   * Verify Zoom credentials are configured and currently valid.
+   *
+   * Deliberately bypasses the getAccessToken() cache and requests a fresh
+   * token: a cached token proves only that credentials worked up to an hour
+   * ago, which would hide a revoked or expired secret for that long.
+   *
+   * Never returns the token or the client secret.
+   */
+  async verifyCredentials(): Promise<{
+    ok: boolean;
+    accountId?: string;
+    error?: string;
+    missingConfig?: string[];
+  }> {
+    // Distinguish "not configured" from "configured but rejected" - very
+    // different problems with very different fixes.
+    const missingConfig = [
+      !ZOOM_ACCOUNT_ID && 'ZOOM_ACCOUNT_ID',
+      !ZOOM_CLIENT_ID && 'ZOOM_CLIENT_ID',
+      !ZOOM_CLIENT_SECRET && 'ZOOM_CLIENT_SECRET',
+    ].filter(Boolean) as string[];
+
+    if (missingConfig.length > 0) {
+      return {
+        ok: false,
+        error: 'Zoom credentials not configured',
+        missingConfig,
+      };
+    }
+
+    try {
+      const response = await axios.post(
+        'https://zoom.us/oauth/token',
+        new URLSearchParams({
+          grant_type: 'account_credentials',
+          account_id: ZOOM_ACCOUNT_ID!,
+        }),
+        {
+          headers: {
+            'Authorization': `Basic ${Buffer.from(`${ZOOM_CLIENT_ID}:${ZOOM_CLIENT_SECRET}`).toString('base64')}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          timeout: 10000,
+        }
+      );
+
+      if (!response.data?.access_token) {
+        return { ok: false, error: 'Zoom returned no access token' };
+      }
+
+      return { ok: true, accountId: ZOOM_ACCOUNT_ID };
+    } catch (error: any) {
+      // Surface Zoom's own reason rather than a generic message - the whole
+      // point of this check is to say *why* credentials failed.
+      const detail =
+        error.response?.data?.reason ||
+        error.response?.data?.error ||
+        error.message;
+      logger.error('Zoom credential verification failed:', detail);
+      return { ok: false, error: String(detail) };
+    }
+  }
+
+  /**
    * Create a Zoom meeting
    */
   async createMeeting(options: ZoomMeetingOptions): Promise<ZoomMeeting> {
