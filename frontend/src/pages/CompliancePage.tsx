@@ -1,3 +1,20 @@
+/**
+ * ⚠️ NOT ROUTED - DO NOT RE-ENABLE AS-IS.
+ *
+ * Every number on this page is hardcoded mock data: attendance history dated
+ * 2024, compliance periods labelled "October 2023", invented percentages and
+ * pass/fail statuses. Nothing comes from the API.
+ *
+ * The /compliance route was removed in App.tsx on 2026-12-10 because showing
+ * fabricated attendance records in a court-compliance product is worse than
+ * showing nothing - a tester or court representative cannot tell them apart
+ * from real ones.
+ *
+ * Kept only so the layout can be reused. Before routing this again, replace
+ * `complianceData` below with real data from:
+ *   GET /api/participant/my-attendance   (attendance history)
+ *   GET /api/participant/requirements    (required vs attended per period)
+ */
 import { useState } from 'react';
 import {
   Container,

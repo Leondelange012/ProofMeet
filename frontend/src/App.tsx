@@ -12,7 +12,7 @@ import RegisterParticipantPage from './pages/RegisterParticipantPage';
 import CourtRepDashboardPage from './pages/CourtRepDashboardPage';
 import ParticipantDashboardPage from './pages/ParticipantDashboardPage';
 import MeetingPage from './pages/MeetingPage';
-import CompliancePage from './pages/CompliancePage';
+// CompliancePage is intentionally not imported - see the /compliance note below.
 import ActiveMeetingPage from './pages/ActiveMeetingPage';
 import VerificationPage from './pages/VerificationPage';
 import PublicVerificationSearchPage from './pages/PublicVerificationSearchPage';
@@ -382,17 +382,21 @@ function App() {
                 }
               />
               
-              <Route
-                path="/compliance"
-                element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <CompliancePage />
-                    </Layout>
-                  </ProtectedRoute>
-                }
-              />
-              
+              {/*
+                /compliance route removed 2026-12-10.
+
+                CompliancePage renders entirely hardcoded mock data - attendance
+                history dated 2024, compliance periods labelled "October 2023",
+                invented percentages and pass/fail statuses. None of it comes
+                from the API. Showing fabricated records in a product whose
+                purpose is evidentiary accuracy is worse than showing nothing.
+
+                The page file is kept so its layout can be reused once it is
+                wired to GET /api/participant/my-attendance and
+                GET /api/participant/requirements, which already return
+                everything it needs.
+              */}
+
               {/* Legacy Host route - redirect to Court Rep */}
               <Route
                 path="/host/dashboard"
