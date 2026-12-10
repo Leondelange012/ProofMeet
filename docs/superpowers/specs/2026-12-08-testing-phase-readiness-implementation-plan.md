@@ -198,6 +198,22 @@ Observations recorded for the memory bank (Step 24):
 
 ## Phase 2 — Known correctness fixes
 
+**Steps 8-11 COMPLETED 2026-12-10** (commit `b243f55`). Step 12 (email) remains blocked on a SendGrid key. Notes and deviations:
+
+**Step 11 was captured after the meeting, not at leave time.** The plan assumed a leave-meeting flow to attach the prompt to. There isn't one — the frontend never calls `/leave-meeting` at all. `ActiveMeetingPage.tsx` is purely informational ("Zoom tells us when you exit the meeting"), because records are finalized by Zoom webhooks. A manual finish button would also fight the architecture, since `/leave-meeting` requires `status: IN_PROGRESS` and webhooks may already have set `COMPLETED`. So a new `POST /api/participant/attendance/:id/self-report` annotates a completed record from the dashboard. Intent preserved exactly — optional, display-only, on the court card — and asking afterwards arguably tests recall better.
+
+**Step 10 needed a score ceiling, not just renormalisation.** Dropping the unobservable component and renormalising produced a perverse ordering: video `UNKNOWN` scored **100** while video `ON` scored **85**, because the surviving components were both perfect, and adding audio evidence *lowered* the score from 100 to 65. Audio and video are now separate weighted components (0.15 / 0.35, summing to the original 0.50), unobservable ones are dropped, and a 75-point ceiling applies when video is unknown. Verified ordering: ON+activity 100 (HIGH) > UNKNOWN+activity 75 (MEDIUM, approved) > OFF+activity 59 (MEDIUM, `NO_VIDEO`) > zero activity 40 (REJECT).
+
+**Step 9 reached beyond the README.** `FIELD_USER_GUIDE.md:205` told testers the directory contains SMART meetings, which is tester-facing, and two dev docs presented SMART and In The Rooms as working integrations. All corrected.
+
+### New findings from Phase 2
+
+1. **Railway never applies migrations.** `backend/railway.json` sets `startCommand: "npm start"` (`node dist/index.js`), not `start:with-migrate`. A pushed migration does **not** reach production on deploy. The Step 11 migration was applied deliberately with `npx prisma migrate deploy`, which is forward-only and safe; `prisma migrate dev` must never be used here because the local `.env` `DATABASE_URL` points at the **production** database (`switchyard.proxy.rlwy.net`). Consider switching the start command, but only after resolving finding 2.
+
+2. **Pre-existing schema drift.** `prisma migrate status` reports "up to date" because it only compares migration history, not actual schema. `prisma migrate diff` reveals real drift: an index `court_cards_signatures_idx` exists in the database but not the schema, and `court_cards.violations` / `court_cards.validation_status` are nullable in the database but `NOT NULL` in the schema. Any future generated migration would try to drop that index and set those columns NOT NULL, which could fail on existing NULL rows. **This is why switching Railway to `start:with-migrate` is not yet safe.**
+
+3. **`CompliancePage.tsx` is entirely hardcoded mock data** — fabricated attendance history dated 2024, compliance periods labelled "October 2023". A tester opening Compliance sees invented records in a court-compliance product. Not yet fixed; see Step 12a below.
+
 ### Step 8 — Derive `verificationMethod` from the timeline
 
 The highest-value fix in this plan. `finalizationService.ts:130` currently hardcodes `verificationMethod: 'ZOOM_WEBHOOK'` on every finalized record, which makes the `MISSING_VERIFICATION_DATA` rule at `fraudDetection.ts:154-164` unable to ever fire — a safeguard disabled by a label.
@@ -301,6 +317,21 @@ WHERE status = 'PENDING' AND "digestDate" < '2026-12-01';
 Confirm the table and status-enum names against `schema.prisma` before running, and prefer a one-off script in `backend/scripts/` over raw SQL against production.
 
 **Done when:** a real digest email arrives at a Court Rep address, the queue shows zero stale PENDING rows, and `/api/admin/digest-queue` stays clean after the next cron run.
+
+### Step 12a — Stop showing fabricated compliance data
+
+Added 2026-12-10 from Phase 2 finding 3. `frontend/src/pages/CompliancePage.tsx` renders a hardcoded `complianceData` object: attendance history dated 2024, compliance periods labelled "October 2023", invented percentages and pass/fail statuses. None of it comes from the API.
+
+This is the most serious tester-facing issue found so far. A participant or Court Rep opening Compliance sees fabricated attendance records presented identically to real ones, in a product whose entire purpose is evidentiary accuracy. It is worse than a missing feature.
+
+Two options, user's call:
+
+- **Wire it to real data.** `GET /api/participant/my-attendance` and `GET /api/participant/requirements` both already exist and return what the page needs. Roughly half a day, and the page becomes genuinely useful.
+- **Remove the route and nav entry.** Minutes. The participant dashboard already shows recent meetings and court cards, so little is lost for a one-tester round.
+
+**Recommendation: remove it for this round, wire it afterwards.** Shipping a fabricated-data page to a tester risks them reporting it as a data-integrity bug — or worse, believing it.
+
+**Done when:** no screen presents data that did not come from the API.
 
 ### Step 13 — Deploy Phase 2
 
