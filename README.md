@@ -9,7 +9,7 @@
 
 ## Overview
 
-**ProofMeet** is a digital attendance tracking system for court-ordered recovery meetings. The system provides verifiable, tamper-resistant proof of attendance for AA, NA, SMART Recovery, and other programs through direct Zoom integration.
+**ProofMeet** is a digital attendance tracking system for court-ordered recovery meetings. The system provides verifiable, tamper-resistant proof of attendance for AA and NA meetings through direct Zoom integration.
 
 ### Key Features
 - Real-time attendance tracking via Zoom webhooks
@@ -42,7 +42,7 @@
 ### 1. Recovery Meeting Directory
 - **1,800+ Live Meetings**: Automatically synced from AA-Intergroup, BMLT, and other sources
 - **Daily Updates**: Meeting database refreshes daily at 2 AM
-- **Smart Search**: Filter by program (AA, NA, SMART), day, time, and Zoom ID
+- **Smart Search**: Filter by program (AA, NA), day, time, and Zoom ID
 - **Direct Join**: One-click join with automatic attendance tracking
 
 ### 2. Attendance Tracking

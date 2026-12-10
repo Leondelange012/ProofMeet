@@ -228,7 +228,8 @@ See **FIELD_TESTING_GUIDE.md** for complete instructions.
 ### Meeting Search Feature (NEW 2026-02-09)
 1. **Access**: Participant dashboard → "Find Meetings" button
 2. **Search Options**:
-   - By Program: AA, NA, SMART Recovery
+   - By Program: AA, NA (the dropdown is data-driven, so only programs actually
+     present in the directory appear; SMART Recovery sync is unimplemented)
    - By Day: Monday through Sunday
    - By Zoom ID: Enter specific meeting ID
 3. **Expected Results**: 100+ meetings available

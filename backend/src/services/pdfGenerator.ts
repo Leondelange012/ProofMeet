@@ -13,6 +13,10 @@ interface MeetingRecord {
   duration: number;
   attendancePercent: number;
   validationStatus: string;
+  // Optional participant self-report. Shown as unverified context for a
+  // reviewer to follow up on - never as evidence of attendance.
+  meetingTopic?: string | null;
+  participantReflection?: string | null;
 }
 
 interface DigitalSignatureInfo {
@@ -88,6 +92,44 @@ interface CourtCardPDFData {
 }
 
 /**
+ * Escape text for safe interpolation into the generated HTML.
+ *
+ * Required for participant-supplied free text (meetingTopic,
+ * participantReflection): this HTML is rendered for a Court Rep, so unescaped
+ * input would be a script-injection vector in a court-facing document.
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Plain-language label for a verification method.
+ *
+ * The raw enum value is meaningless to a court reader, and the distinction
+ * between Zoom-confirmed and self-reported attendance is exactly what such a
+ * reader needs to weigh. Never present self-reported data as Zoom-verified.
+ */
+export function verificationMethodLabel(method: string | null | undefined): string {
+  switch (method) {
+    case 'ZOOM_WEBHOOK':
+      return 'Zoom-verified (join and leave times confirmed by Zoom)';
+    case 'BOTH':
+      return 'Zoom-verified, corroborated by activity monitoring';
+    case 'SCREEN_ACTIVITY':
+      return 'Self-reported, with activity monitoring';
+    case 'WEBCAM':
+      return 'Webcam verified';
+    default:
+      return 'Not recorded';
+  }
+}
+
+/**
  * Generate HTML content for Court Card PDF
  * This will be used with a PDF generation library (puppeteer, pdfkit, etc.)
  */
@@ -111,12 +153,29 @@ export async function generateCourtCardHTML(data: CourtCardPDFData): Promise<str
     .join('');
 
   const meetingsRows = data.meetings
-    .map(
-      (m) => `
+    .map((m) => {
+      // Participant's own account of the meeting, shown on a continuation row
+      // so the table keeps its column widths. Explicitly labelled unverified:
+      // it is useful for a reviewer to follow up on ("what step are you on?"),
+      // never proof that the participant attended.
+      const selfReport =
+        m.meetingTopic || m.participantReflection
+          ? `
+    <tr>
+      <td colspan="6" style="padding: 8px 8px 10px 8px; border: 1px solid #ddd; border-top: none; background-color: #fafafa; font-size: 11px; color: #555;">
+        <em>Participant-reported (unverified):</em>
+        ${m.meetingTopic ? `<br><strong>Topic/Speaker:</strong> ${escapeHtml(m.meetingTopic)}` : ''}
+        ${m.participantReflection ? `<br><strong>Takeaway:</strong> ${escapeHtml(m.participantReflection)}` : ''}
+      </td>
+    </tr>
+  `
+          : '';
+
+      return `
     <tr style="${m.validationStatus === 'FAILED' ? 'background-color: #ffe6e6;' : ''}">
       <td style="padding: 8px; border: 1px solid #ddd;">${new Date(m.date).toLocaleDateString()}</td>
-      <td style="padding: 8px; border: 1px solid #ddd;">${m.meetingName}</td>
-      <td style="padding: 8px; border: 1px solid #ddd;">${m.meetingProgram}</td>
+      <td style="padding: 8px; border: 1px solid #ddd;">${escapeHtml(m.meetingName)}</td>
+      <td style="padding: 8px; border: 1px solid #ddd;">${escapeHtml(m.meetingProgram)}</td>
       <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${m.duration} min</td>
       <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">${m.attendancePercent}%</td>
       <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">
@@ -125,8 +184,8 @@ export async function generateCourtCardHTML(data: CourtCardPDFData): Promise<str
         </span>
       </td>
     </tr>
-  `
-    )
+  ${selfReport}`;
+    })
     .join('');
 
   return `
@@ -376,10 +435,16 @@ export async function generateCourtCardHTML(data: CourtCardPDFData): Promise<str
         <div style="font-size: 12px; color: #666;">Active Time</div>
       </div>
       <div style="background-color: white; padding: 15px; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-        <div style="font-size: 24px; font-weight: bold; color: ${data.auditTrail.videoOnPercentage >= 80 ? '#2e7d32' : '#f57c00'}; margin-bottom: 5px;">
-          ${data.auditTrail.videoOnPercentage}%
+        <!--
+          0% means no video events were recorded at all, which is the normal
+          case: Zoom does not deliver participant video webhooks to us. Showing
+          "0%" in warning orange told a court reader the camera was off, which
+          we never observed. Report it as not recorded instead.
+        -->
+        <div style="font-size: 24px; font-weight: bold; color: ${data.auditTrail.videoOnPercentage > 0 ? (data.auditTrail.videoOnPercentage >= 80 ? '#2e7d32' : '#f57c00') : '#666'}; margin-bottom: 5px;">
+          ${data.auditTrail.videoOnPercentage > 0 ? `${data.auditTrail.videoOnPercentage}%` : 'n/a'}
         </div>
-        <div style="font-size: 12px; color: #666;">Video On</div>
+        <div style="font-size: 12px; color: #666;">${data.auditTrail.videoOnPercentage > 0 ? 'Video On' : 'Video Not Recorded'}</div>
       </div>
       <div style="background-color: white; padding: 15px; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
         <div style="font-size: 24px; font-weight: bold; color: #2e7d32; margin-bottom: 5px;">
@@ -410,7 +475,7 @@ export async function generateCourtCardHTML(data: CourtCardPDFData): Promise<str
           <strong>Idle Time:</strong> ${data.auditTrail.idleTimeMinutes} min
         </div>
         <div>
-          <strong>Verification Method:</strong> ${data.auditTrail.verificationMethod}
+          <strong>Verification Method:</strong> ${verificationMethodLabel(data.auditTrail.verificationMethod)}
         </div>
         <div>
           <strong>Confidence Level:</strong> <span style="color: ${data.auditTrail.confidenceLevel === 'HIGH' ? '#2e7d32' : data.auditTrail.confidenceLevel === 'MEDIUM' ? '#f57c00' : '#666'}; font-weight: bold;">${data.auditTrail.confidenceLevel}</span>

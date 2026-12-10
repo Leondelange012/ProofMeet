@@ -949,6 +949,8 @@ router.get('/participant/:participantId/court-card-pdf', async (req: Request, re
         duration: m.totalDurationMin || 0,
         attendancePercent: Number(m.attendancePercent || 0),
         validationStatus: (m.courtCard as any)?.validationStatus || 'PENDING',
+        meetingTopic: (m as any).meetingTopic || null,
+        participantReflection: (m as any).participantReflection || null,
       })),
       // Include court card data for QR code and verification
       cardNumber: mostRecentCourtCard?.cardNumber,

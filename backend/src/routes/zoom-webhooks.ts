@@ -11,6 +11,7 @@ import { logger } from '../utils/logger';
 import { generateCourtCard } from '../services/courtCardService';
 import { sendAttendanceConfirmation, queueDailyDigest } from '../services/emailService';
 import { websocketService } from '../services/websocketService';
+import { deriveVerificationMethod } from '../services/activityTrackingService';
 
 const router = Router();
 
@@ -613,7 +614,10 @@ async function handleParticipantLeft(event: any) {
         idleDurationMin: finalIdleDuration,
         attendancePercent,
         status: 'COMPLETED',
-        verificationMethod: 'ZOOM_WEBHOOK', // Primary source of truth
+        // Zoom data definitely exists here, but browser heartbeats may too -
+        // derive so the record reads BOTH rather than under-reporting the
+        // corroboration we actually have.
+        verificationMethod: deriveVerificationMethod({ events }) || 'ZOOM_WEBHOOK',
         activityTimeline: { events },
       },
     });

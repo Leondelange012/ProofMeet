@@ -30,6 +30,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStoreV2 } from '../hooks/useAuthStore-v2';
 import { useWebSocketConnection, useWebSocketEvents } from '../hooks/useWebSocket';
 import CourtCardViewer from '../components/CourtCardViewer';
+import MeetingSelfReport from '../components/MeetingSelfReport';
 import axios from 'axios';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'https://proofmeet-backend-production.up.railway.app/api';
@@ -402,11 +403,23 @@ const ParticipantDashboardPage: React.FC = () => {
                         }}
                       >
                         <Typography variant="body2" color="text.secondary" fontStyle="italic">
-                          {record.status === 'IN_PROGRESS' 
-                            ? 'Meeting in progress - Court card will be generated upon completion' 
+                          {record.status === 'IN_PROGRESS'
+                            ? 'Meeting in progress - Court card will be generated upon completion'
                             : 'Court card is being generated...'}
                         </Typography>
                       </Box>
+                    )}
+
+                    {/* Optional self-report. Only offered once the meeting is
+                        over - there is nothing to recall mid-meeting. */}
+                    {record.status === 'COMPLETED' && (
+                      <MeetingSelfReport
+                        attendanceId={record.id}
+                        token={token || ''}
+                        meetingTopic={record.meetingTopic}
+                        participantReflection={record.participantReflection}
+                        onSaved={() => loadDashboard(true)}
+                      />
                     )}
                   </Box>
                 </Grid>

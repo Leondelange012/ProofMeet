@@ -4,6 +4,7 @@ import {
   calculateActiveDuration,
   getLastActivityTimestamp,
   calculateEngagementMetrics,
+  deriveVerificationMethod,
   ActivityEvent,
 } from './activityTrackingService';
 import { generateCourtCard } from './courtCardService';
@@ -117,6 +118,15 @@ async function finalizeAttendanceRecord(attendanceId: string): Promise<boolean> 
       100
     );
 
+    // Derive how this record was actually verified, rather than asserting
+    // Zoom corroboration we may not have. Zoom only delivers participant
+    // webhooks for meetings whose host is in our account or has installed our
+    // app, so external meetings often have browser evidence only.
+    const verificationMethod = deriveVerificationMethod(rawTimeline);
+    logger.info(
+      `   🔍 Verification method: ${verificationMethod ?? 'none (empty timeline)'}`
+    );
+
     // Update attendance record
     const updated = await prisma.attendanceRecord.update({
       where: { id: attendanceId },
@@ -127,7 +137,7 @@ async function finalizeAttendanceRecord(attendanceId: string): Promise<boolean> 
         idleDurationMin,
         attendancePercent,
         status: 'COMPLETED',
-        verificationMethod: 'ZOOM_WEBHOOK', // Changed from SCREEN_ACTIVITY
+        ...(verificationMethod ? { verificationMethod } : {}),
       },
     });
 

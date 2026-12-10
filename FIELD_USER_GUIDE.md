@@ -202,7 +202,9 @@ What to report:
 
 TEST 2: REAL RECOVERY MEETINGS
 
-This test uses actual AA, NA, SMART Recovery, and other recovery meetings happening online. Only test this when you want to attend a real meeting.
+This test uses actual AA and NA recovery meetings happening online. Only test this when you want to attend a real meeting.
+
+Note: SMART Recovery meetings are not yet available in the directory. If you filter for them you will find nothing - this is expected, not a bug.
 
 FOR PARTICIPANTS: Finding and Joining Real Meetings
 

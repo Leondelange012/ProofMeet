@@ -5,12 +5,23 @@
 
 import { logger } from '../utils/logger';
 
+/**
+ * Whether the camera was on, off, or simply unknowable.
+ *
+ * UNKNOWN is the common case, not an edge case: Zoom does not appear to emit
+ * participant video webhooks at all, and even if it did it would only deliver
+ * them for meetings whose host is in our account or has installed our app.
+ * Treating UNKNOWN as "camera off" penalises every participant for a gap on
+ * our side - see calculateEngagementScore.
+ */
+export type VideoState = 'ON' | 'OFF' | 'UNKNOWN';
+
 export interface EngagementMetrics {
   mouseMovements: number;
   keyboardActivity: number;
   tabFocusTimeMs: number; // Time tab was actually focused
   audioActive: boolean; // Was microphone ever used?
-  videoActive: boolean; // Was camera ever on?
+  videoState: VideoState; // Camera on, off, or no data at all
   zoomReactions: number; // Zoom reactions (thumbs up, etc)
   activityEvents: number; // Total activity heartbeat events
   idleEvents: number; // Idle detection events
@@ -42,21 +53,40 @@ export function calculateEngagementScore(
   const focusTimePercent = (metrics.tabFocusTimeMs / meetingDurationMs) * 100;
   const activityRate = metrics.activityEvents / meetingDurationMin; // Events per minute
 
-  // Weighted scoring system - REALISTIC for actual meetings
+  // Weighted scoring system - REALISTIC for actual meetings.
+  //
+  // Audio and video are separate components rather than one combined 0.50
+  // block, so that an unobservable signal can be dropped without dragging the
+  // observable one with it. Their weights sum to the original 0.50.
   const weights = {
-    audioVideo: 0.50,         // MOST IMPORTANT - is camera on and are they visible?
+    video: 0.35,              // MOST IMPORTANT - is camera on and are they visible?
+    audio: 0.15,              // Audio helps but is not required
     hasAnyActivity: 0.30,     // Did they show ANY signs of presence?
     consistency: 0.20,        // Pattern consistency (not a bot)
   };
 
-  // 1. Audio/Video Participation Score (0-100) - PRIMARY CHECK
-  // This proves they're actually present and visible
-  let avScore = 0;
-  if (metrics.audioActive) avScore += 30;  // Audio helps but not required
-  if (metrics.videoActive) avScore += 70;  // Video is the key indicator
-  
-  if (!metrics.videoActive) {
+  // 1. Audio/Video Participation - PRIMARY CHECK
+  // This proves they're actually present and visible.
+  const videoKnown = metrics.videoState !== 'UNKNOWN';
+
+  // Audio is only ever observed positively: Zoom emits no mute/unmute webhook,
+  // so there is no such thing as an observed "audio off". Absent an AUDIO_ON
+  // event, audio is unknown rather than inactive - scoring it as inactive
+  // would penalise every participant for the same missing-capability reason
+  // video did.
+  const audioKnown = metrics.audioActive;
+
+  const videoScore = metrics.videoState === 'ON' ? 100 : 0;
+  const audioScore = metrics.audioActive ? 100 : 0;
+
+  // Only assert "no camera" when we actually observed the camera being off.
+  // Flagging NO_VIDEO on absent data would mark every participant, since video
+  // data is normally absent entirely - and NO_VIDEO feeds the review
+  // recommendation below.
+  if (metrics.videoState === 'OFF') {
     flags.push('NO_VIDEO'); // No camera = can't verify presence
+  } else if (!videoKnown) {
+    flags.push('VIDEO_STATE_UNKNOWN'); // Informational: a gap in our data, not the participant's conduct
   }
 
   // 2. Activity Presence Score (0-100)
@@ -105,11 +135,35 @@ export function calculateEngagementScore(
     logger.info(`   ⚠️ LIKELY_AUTOMATED flagged (rate > 100)`);
   }
 
-  // Calculate final weighted score
+  // Calculate final weighted score over only the components we can actually
+  // observe, renormalising by the weight that remains.
+  //
+  // Unobservable components are DROPPED rather than scored zero. Scoring a
+  // participant zero on video (weight 0.35) because Zoom never sent an event
+  // we cannot receive is a false negative: it made genuinely engaged attendees
+  // look disengaged and capped every record at 65.
+  const components: Array<{ score: number; weight: number }> = [
+    { score: activityScore, weight: weights.hasAnyActivity },
+    { score: consistencyScore, weight: weights.consistency },
+  ];
+  if (videoKnown) components.push({ score: videoScore, weight: weights.video });
+  if (audioKnown) components.push({ score: audioScore, weight: weights.audio });
+
+  const weightTotal = components.reduce((sum, c) => sum + c.weight, 0);
+  const rawScore =
+    components.reduce((sum, c) => sum + c.score * c.weight, 0) / weightTotal;
+
+  // Ceiling when the primary signal is missing.
+  //
+  // Renormalising alone produced a perverse ordering: a record with video
+  // UNKNOWN scored 100 while video ON scored 85, because the surviving
+  // components were both perfect. Not knowing must never outrank knowing. The
+  // cap keeps such a record out of the HIGH band - we decline to claim strong
+  // engagement we cannot evidence - while leaving it comfortably approvable,
+  // so the participant is not punished for our data gap either.
+  const UNVERIFIED_VIDEO_SCORE_CAP = 75;
   const finalScore = Math.round(
-    (avScore * weights.audioVideo) +
-    (activityScore * weights.hasAnyActivity) +
-    (consistencyScore * weights.consistency)
+    videoKnown ? rawScore : Math.min(rawScore, UNVERIFIED_VIDEO_SCORE_CAP)
   );
 
   // Determine engagement level and recommendation
@@ -172,8 +226,11 @@ function determinePattern(metrics: EngagementMetrics, durationMin: number): stri
   if (!hasActivity) return 'NO_ACTIVITY';
   if (activityRate > 100) return 'LIKELY_AUTOMATED'; // Too perfect = bot
   if (activityRate > 60) return 'VERY_HIGH_ACTIVITY'; // Suspicious
-  if (metrics.videoActive && hasActivity) return 'PRESENT_AND_ENGAGED';
-  if (hasActivity && !metrics.videoActive) return 'ACTIVE_NO_VIDEO';
+  if (metrics.videoState === 'ON' && hasActivity) return 'PRESENT_AND_ENGAGED';
+  if (hasActivity && metrics.videoState === 'OFF') return 'ACTIVE_NO_VIDEO';
+  // Video unknown: describe what we observed rather than implying the camera
+  // was off, which we did not observe.
+  if (hasActivity) return 'ACTIVE_VIDEO_UNKNOWN';
   return 'NORMAL_ENGAGEMENT';
 }
 
@@ -191,10 +248,38 @@ export function extractEngagementMetrics(attendanceRecord: any): EngagementMetri
   const focusEvents = timeline.filter((e: any) => e.data?.tabFocused === true);
   const tabFocusTimeMs = focusEvents.length * 30 * 1000; // Assume 30s per heartbeat
   
-  // Check for audio/video usage
-  const audioActive = timeline.some((e: any) => e.data?.audioActive === true);
-  const videoActive = timeline.some((e: any) => e.data?.videoActive === true);
-  
+  // Check for audio/video usage.
+  //
+  // Previously both of these read e.data.audioActive / e.data.videoActive -
+  // fields that NOTHING in the codebase ever writes. Both were therefore
+  // permanently false, which zeroed the heaviest-weighted scoring component
+  // and flagged NO_VIDEO on every record. The webhook handler writes
+  // type: 'VIDEO_ON' / 'VIDEO_OFF' instead (see zoom-webhooks.ts), which is
+  // what courtCardService already reads correctly.
+  const hasVideoOn = timeline.some((e: any) => e.type === 'VIDEO_ON');
+  const hasVideoOff = timeline.some((e: any) => e.type === 'VIDEO_OFF');
+
+  // Latest event wins: someone who turned the camera on then off ended OFF,
+  // but someone who toggled off then on again ended ON.
+  let videoState: VideoState = 'UNKNOWN';
+  if (hasVideoOn || hasVideoOff) {
+    const lastVideoEvent = [...timeline]
+      .filter((e: any) => e.type === 'VIDEO_ON' || e.type === 'VIDEO_OFF')
+      .sort(
+        (a: any, b: any) =>
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+      )
+      .pop();
+    videoState = lastVideoEvent?.type === 'VIDEO_ON' ? 'ON' : 'OFF';
+  }
+
+  // Audio has no event type of its own - Zoom emits no mute/unmute webhook, so
+  // this stays false until the Meeting SDK work lands. Kept rather than
+  // removed so the scoring path is ready for it.
+  const audioActive = timeline.some(
+    (e: any) => e.type === 'AUDIO_ON' || e.data?.audioActive === true
+  );
+
   // Count Zoom reactions
   const zoomReactions = timeline.filter((e: any) => e.type === 'ZOOM_REACTION').length;
   
@@ -212,7 +297,7 @@ export function extractEngagementMetrics(attendanceRecord: any): EngagementMetri
     keyboardActivity,
     tabFocusTimeMs,
     audioActive,
-    videoActive,
+    videoState,
     zoomReactions,
     activityEvents,
     idleEvents,

@@ -221,6 +221,13 @@ model AttendanceRecord {
   webcamSnapshotCount Int               @default(0) @map("webcam_snapshot_count")
   screenActivityLogs  Json?             @map("screen_activity_logs")
   verificationMethod  VerificationMethod? @map("verification_method")
+
+  // Participant self-report (optional, display only - NEVER used for compliance
+  // scoring or fraud rules, since it is unverifiable free text). Addresses the
+  // "radio on" problem: someone who leaves Zoom running in the background
+  // cannot say what the topic was.
+  meetingTopic          String?         @map("meeting_topic")
+  participantReflection String?         @map("participant_reflection")
   
   // Status
   status              AttendanceStatus  @default(IN_PROGRESS)

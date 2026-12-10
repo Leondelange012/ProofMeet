@@ -551,12 +551,17 @@ export async function verifyCourtCardPublic(
   const timeline = (attendanceRecord?.activityTimeline as any) || [];
   const timelineEvents = Array.isArray(timeline) ? timeline : (timeline.events || []);
   
-  // Use metadata values if available (more accurate), otherwise calculate
-  const videoOnPercent = metadata.videoOnPercentage !== undefined 
-    ? metadata.videoOnPercentage 
-    : (timelineEvents.length > 0 
-      ? Math.round((timelineEvents.filter((e: any) => e.data?.videoActive === true).length / timelineEvents.length) * 100)
-      : 0);
+  // metadata.videoOnPercentage is computed time-weighted from VIDEO_ON/VIDEO_OFF
+  // pairs in courtCardService and is the authoritative value.
+  //
+  // The former fallback here filtered on e.data.videoActive - a field nothing
+  // ever writes - and expressed the result as a share of event COUNT rather
+  // than of meeting time, so it was wrong twice over and always returned 0.
+  // Absent authoritative data we report 0, matching courtCardService's
+  // "video state UNKNOWN (showing as 0%)" convention.
+  const videoOnPercent = metadata.videoOnPercentage !== undefined
+    ? metadata.videoOnPercentage
+    : 0;
   
   const videoOnDurationMin = metadata.videoOnDurationMin || 0;
   const videoOffPeriods = metadata.videoOffPeriods || [];

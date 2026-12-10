@@ -36,6 +36,7 @@ import {
 } from '@mui/icons-material';
 import { useAuthStoreV2 } from '../hooks/useAuthStore-v2';
 import { useWebSocketConnection, useWebSocketEvents } from '../hooks/useWebSocket';
+import { verificationMethodLabel } from '../utils/verificationMethod';
 import axios from 'axios';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'https://proofmeet-backend-production.up.railway.app/api';
@@ -950,7 +951,7 @@ const CourtRepDashboardPage: React.FC = () => {
                                                       )}
                                                       {meeting.courtCard.verificationMethod && (
                                                         <Typography variant="body2" color="text.secondary" display="block" sx={{ ml: 1 }}>
-                                                          • Verification Method: {meeting.courtCard.verificationMethod}
+                                                          • Verification Method: {verificationMethodLabel(meeting.courtCard.verificationMethod)}
                                                         </Typography>
                                                       )}
                                                     </Box>

@@ -26,6 +26,7 @@ import {
   calculateActiveDuration,
   getLastActivityTimestamp,
   calculateEngagementMetrics,
+  deriveVerificationMethod,
   ActivityEvent,
 } from '../services/activityTrackingService';
 
@@ -164,6 +165,9 @@ router.get('/dashboard', async (req: Request, res: Response) => {
           totalDurationMin: record.totalDurationMin,
           attendancePercent: record.attendancePercent,
           status: record.status,
+          // Self-report, so the dashboard can prompt where it is still missing
+          meetingTopic: record.meetingTopic,
+          participantReflection: record.participantReflection,
           courtCard: record.courtCard ? {
             id: record.courtCard.id,
             cardNumber: record.courtCard.cardNumber,
@@ -468,6 +472,10 @@ router.get('/my-attendance', async (req: Request, res: Response) => {
         status: record.status,
         courtCardId: record.courtCard?.id,
         sentToCourtRep: !!record.courtCardSentAt,
+        // Participant self-report, so the dashboard can offer to fill it in
+        // where it is still missing.
+        meetingTopic: record.meetingTopic,
+        participantReflection: record.participantReflection,
       })),
       pagination: {
         page,
@@ -593,7 +601,13 @@ router.post(
  */
 router.post(
   '/leave-meeting',
-  [body('attendanceId').isString()],
+  [
+    body('attendanceId').isString(),
+    // Optional self-report. Length-capped rather than required: a participant
+    // who skips these still gets a court card, by design.
+    body('meetingTopic').optional({ nullable: true }).isString().trim().isLength({ max: 500 }),
+    body('participantReflection').optional({ nullable: true }).isString().trim().isLength({ max: 2000 }),
+  ],
   async (req: Request, res: Response) => {
     try {
       const errors = validationResult(req);
@@ -606,7 +620,7 @@ router.post(
       }
 
       const participantId = req.user!.id;
-      const { attendanceId } = req.body;
+      const { attendanceId, meetingTopic, participantReflection } = req.body;
 
       // Get attendance record
       const attendance = await prisma.attendanceRecord.findFirst({
@@ -672,7 +686,13 @@ router.post(
           idleDurationMin: durationCalc.idleDurationMin,
           attendancePercent,
           status: 'COMPLETED',
-          verificationMethod: 'SCREEN_ACTIVITY',
+          // Derive rather than assume browser-only: if Zoom webhooks also
+          // fired for this meeting, the record deserves BOTH.
+          verificationMethod: deriveVerificationMethod(activityTimeline) || 'SCREEN_ACTIVITY',
+          // Optional self-report; omit the field entirely when not supplied so
+          // a blank submission cannot wipe an earlier value.
+          ...(meetingTopic ? { meetingTopic } : {}),
+          ...(participantReflection ? { participantReflection } : {}),
         },
       });
 
@@ -1036,6 +1056,87 @@ router.get('/court-card/:attendanceId', async (req: Request, res: Response) => {
     });
   }
 });
+
+/**
+ * POST /api/participant/attendance/:attendanceId/self-report
+ *
+ * Record the participant's own account of a meeting: the topic or speaker, and
+ * what they took from it. Optional and display-only - this NEVER feeds
+ * compliance scoring, validation, or fraud rules, because it is unverifiable
+ * free text.
+ *
+ * Addresses the "radio on" problem: someone who leaves Zoom running in the
+ * background cannot say what the topic was. The value is behavioural rather
+ * than evidentiary - it makes passive non-attendance effortful, and gives a
+ * court representative something concrete to follow up on.
+ *
+ * Applies AFTER finalization rather than at leave time: attendance records are
+ * completed by Zoom webhooks, not by a user action, so there is no "I am
+ * leaving" moment in the UI to attach this to.
+ */
+router.post(
+  '/attendance/:attendanceId/self-report',
+  [
+    body('meetingTopic').optional({ nullable: true }).isString().trim().isLength({ max: 500 }),
+    body('participantReflection').optional({ nullable: true }).isString().trim().isLength({ max: 2000 }),
+  ],
+  async (req: Request, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          error: 'Validation failed',
+          details: errors.array(),
+        });
+      }
+
+      const participantId = req.user!.id;
+      const { attendanceId } = req.params;
+      const { meetingTopic, participantReflection } = req.body;
+
+      if (!meetingTopic && !participantReflection) {
+        return res.status(400).json({
+          success: false,
+          error: 'Provide a topic/speaker or a takeaway',
+        });
+      }
+
+      // Scope to this participant's own records so one participant cannot
+      // annotate another's attendance.
+      const attendance = await prisma.attendanceRecord.findFirst({
+        where: { id: attendanceId, participantId },
+        select: { id: true },
+      });
+
+      if (!attendance) {
+        return res.status(404).json({
+          success: false,
+          error: 'Attendance record not found',
+        });
+      }
+
+      const updated = await prisma.attendanceRecord.update({
+        where: { id: attendanceId },
+        data: {
+          ...(meetingTopic ? { meetingTopic } : {}),
+          ...(participantReflection ? { participantReflection } : {}),
+        },
+        select: { id: true, meetingTopic: true, participantReflection: true },
+      });
+
+      logger.info(`Self-report recorded for attendance ${attendanceId}`);
+
+      res.json({ success: true, data: updated });
+    } catch (error: any) {
+      logger.error('Self-report error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error',
+      });
+    }
+  }
+);
 
 /**
  * GET /api/participant/attendance/:attendanceId

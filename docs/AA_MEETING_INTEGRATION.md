@@ -21,13 +21,16 @@ ProofMeet integrates with external recovery meeting directories to automatically
 - **Meetings:** 200+ online meetings
 - **Integration:** Direct API
 
-### 3. **SMART Recovery**
+### 3. **SMART Recovery** — NOT IMPLEMENTED
 - **Source:** https://meetings.smartrecovery.org
-- **Integration:** API integration
+- **Integration:** Planned. `fetchSMARTMeetings()` in `meetingSyncService.ts` is a
+  stub that logs "not yet implemented (requires scraping)" and returns an empty
+  array, so the directory contains zero SMART meetings.
 
-### 4. **In The Rooms**
+### 4. **In The Rooms** — NOT IMPLEMENTED
 - **Source:** https://www.intherooms.com
-- **Integration:** Public schedule
+- **Integration:** Planned. See `testMeetingAPIs()`, which notes that NA, SMART
+  and In The Rooms sources are not yet implemented.
 
 ---
 

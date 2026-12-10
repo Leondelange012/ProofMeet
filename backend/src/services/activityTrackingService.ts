@@ -200,6 +200,53 @@ export async function recordRejoinEvent(
 export { normalizeTimeline };
 
 /**
+ * Read an event's source tag.
+ *
+ * Zoom webhook events carry `source` at the top level; frontend heartbeats
+ * carry it under `metadata.source`. Both shapes exist in stored timelines,
+ * so every reader has to check both (see zoom-webhooks.ts:147).
+ */
+function getEventSource(event: any): string | undefined {
+  return event?.metadata?.source || event?.source;
+}
+
+/**
+ * Determine how an attendance record was actually verified, from its timeline.
+ *
+ * Replaces a hardcoded 'ZOOM_WEBHOOK' that was written on every finalized
+ * record regardless of what evidence existed. That hardcoding also made the
+ * MISSING_VERIFICATION_DATA fraud rule unable to ever fire, since the rule
+ * tests for the absence of exactly this value.
+ *
+ * Returns null for an empty timeline so the caller can leave the nullable
+ * column unset rather than asserting a verification that did not happen.
+ */
+export function deriveVerificationMethod(
+  activityTimeline: any
+): 'ZOOM_WEBHOOK' | 'SCREEN_ACTIVITY' | 'BOTH' | null {
+  const events = normalizeTimeline(activityTimeline);
+  if (events.length === 0) return null;
+
+  let hasZoom = false;
+  let hasBrowser = false;
+
+  for (const event of events) {
+    const source = getEventSource(event);
+    if (source === 'ZOOM_WEBHOOK') hasZoom = true;
+    else if (source === 'FRONTEND_MONITOR') hasBrowser = true;
+  }
+
+  if (hasZoom && hasBrowser) return 'BOTH';
+  if (hasZoom) return 'ZOOM_WEBHOOK';
+  if (hasBrowser) return 'SCREEN_ACTIVITY';
+
+  // Events exist but none carry a recognised source tag. Untagged events come
+  // from the browser path historically, so SCREEN_ACTIVITY is the honest
+  // floor - never claim Zoom corroboration we cannot evidence.
+  return 'SCREEN_ACTIVITY';
+}
+
+/**
  * Calculate active duration from activity timeline
  */
 export function calculateActiveDuration(

@@ -33,6 +33,7 @@ import {
   History as HistoryIcon,
   Link as LinkIcon,
 } from '@mui/icons-material';
+import { verificationMethodLabel } from '../utils/verificationMethod';
 
 const API_URL = (import.meta as any).env?.VITE_API_BASE_URL?.replace('/api', '') || 'https://proofmeet-backend-production.up.railway.app';
 
@@ -576,7 +577,7 @@ This certificate confirms that the court card has been verified as authentic.
                   Verification Method
                 </Typography>
                 <Typography variant="body1">
-                  {auditTrail.verificationMethod}
+                  {verificationMethodLabel(auditTrail.verificationMethod)}
                 </Typography>
               </Grid>
               <Grid item xs={12} md={6}>
