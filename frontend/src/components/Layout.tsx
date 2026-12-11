@@ -18,6 +18,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStoreV2 } from '@/hooks/useAuthStore-v2';
+import ReportProblemButton from './ReportProblemButton';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -111,6 +112,10 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       >
         {children}
       </Box>
+
+      {/* Present on every authenticated page - a tester should never have to
+          hunt for how to report something. */}
+      <ReportProblemButton />
     </Box>
   );
 };
