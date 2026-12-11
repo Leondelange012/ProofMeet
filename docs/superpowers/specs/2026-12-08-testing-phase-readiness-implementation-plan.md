@@ -392,6 +392,54 @@ Cheap, and it converts a silent failure into an obvious one.
 **Done when:** a webhook that matches no meeting or no participant leaves a
 visible trace.
 
+### Step 12d — Fix webhook identity matching
+
+Added 2026-12-11, observed in production the moment webhooks began working.
+
+`handleParticipantJoined` matches an attendee to a ProofMeet user **by Zoom
+account email** (`zoom-webhooks.ts:291`). The first real webhook event
+demonstrated three failures at once:
+
+The tester signed into ProofMeet as `readiness-participant@proofmeet.test`
+and clicked Join, but their **Zoom** account email is
+`leondelange001@gmail.com`. So:
+
+1. **Attendance was credited to the wrong user** — the gmail account, which
+   is a different ProofMeet participant.
+2. **It was attached to the wrong Court Rep.** That gmail account belongs to
+   `testpo@test.com`, an unrelated account from an earlier round. A Court
+   Rep received Zoom-verified attendance for someone outside their caseload.
+   For a court-evidence product this is the most serious failure mode of the
+   three.
+3. **A duplicate record was created.** The webhook made one record at
+   16:47:08; the participant's own Join click made a second at 16:51:42.
+   `/join-meeting`'s existing-record guard did not catch it because the two
+   records belong to different `participantId`s.
+
+**This is not an edge case.** Participants will routinely have a different
+Zoom email from their ProofMeet login — personal Zoom accounts, work
+accounts, or no account at all. Matching on an identifier the participant
+never told us is unsound.
+
+Options, in rough order of robustness:
+
+- **Join via a tracked link carrying a token.** ProofMeet already mediates
+  the join; put a per-attendance identifier in the Zoom registrant or display
+  name and match on that instead of email.
+- **Let participants register their Zoom email** in their profile, and match
+  against a known set rather than their login address.
+- **Refuse to credit unmatched attendees** rather than creating a record for
+  whoever happens to own that email, and surface them for review (see Step
+  12c).
+
+At minimum, never create or credit a record where the matched user's Court
+Rep differs from the meeting's — that single guard would have prevented the
+worst of the three failures.
+
+**Done when:** attendance can only be credited to the participant who
+actually joined through ProofMeet, and a mismatch is surfaced rather than
+silently attributed.
+
 ### Step 13 — Deploy Phase 2
 
 ```bash
