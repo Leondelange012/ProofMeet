@@ -95,7 +95,19 @@ const apiLimiter = rateLimit({
 
 // Body parsing middleware
 app.use(compression());
-app.use(express.json({ limit: '10mb' }));
+// Retain the exact request bytes so Zoom webhook signatures can be verified.
+// Zoom's HMAC is computed over the raw payload; re-serialising req.body would
+// change key order or whitespace and never match.
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req: any, _res, buf) => {
+      if (req.originalUrl?.includes('/webhooks/zoom')) {
+        req.rawBody = buf;
+      }
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // Health check endpoint with database test (no rate limiting)

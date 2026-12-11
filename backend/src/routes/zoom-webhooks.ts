@@ -18,6 +18,71 @@ const router = Router();
 // Zoom webhook secret token for validation (from Zoom app settings)
 const ZOOM_WEBHOOK_SECRET = process.env.ZOOM_WEBHOOK_SECRET || '';
 
+/**
+ * Verify that a webhook POST genuinely came from Zoom.
+ *
+ * Zoom signs every event: x-zm-signature is
+ *   "v0=" + HMAC_SHA256(secret, "v0:" + x-zm-request-timestamp + ":" + rawBody)
+ *
+ * Until 2026-12-11 the secret was used ONLY for the URL-validation handshake
+ * and real events were processed unverified. Since this endpoint writes
+ * attendance records that become court documents, and the payload's
+ * participant email decides whose record is credited, anyone who knew the URL
+ * could have posted fabricated attendance.
+ *
+ * Returns true when the request is authentic, false when it should be
+ * rejected. Fails CLOSED when a secret is configured - an attacker must not
+ * be able to bypass verification by omitting the header.
+ */
+function isAuthenticZoomWebhook(req: Request): { ok: boolean; reason?: string } {
+  // No secret configured: we cannot verify. Allow, but say so loudly - this
+  // is the state every deployment was in before this function existed.
+  if (!ZOOM_WEBHOOK_SECRET) {
+    logger.error(
+      '🚨 ZOOM_WEBHOOK_SECRET is not set - webhook events are being accepted ' +
+        'WITHOUT verification. Anyone who knows this URL can write attendance records.'
+    );
+    return { ok: true, reason: 'no secret configured' };
+  }
+
+  const signature = req.header('x-zm-signature');
+  const timestamp = req.header('x-zm-request-timestamp');
+
+  if (!signature || !timestamp) {
+    return { ok: false, reason: 'missing x-zm-signature or x-zm-request-timestamp' };
+  }
+
+  // Reject replays of old captured requests.
+  const ageSeconds = Math.abs(Date.now() / 1000 - Number(timestamp));
+  if (!Number.isFinite(ageSeconds) || ageSeconds > 300) {
+    return { ok: false, reason: `timestamp outside 5 minute window (${Math.round(ageSeconds)}s)` };
+  }
+
+  // Must hash the EXACT bytes Zoom sent. express.json() preserves them on
+  // req.rawBody via the verify hook in index.ts; fall back to re-serialising
+  // only if that is unavailable.
+  const raw =
+    (req as any).rawBody !== undefined
+      ? (req as any).rawBody.toString('utf8')
+      : JSON.stringify(req.body);
+
+  const expected =
+    'v0=' +
+    crypto
+      .createHmac('sha256', ZOOM_WEBHOOK_SECRET)
+      .update(`v0:${timestamp}:${raw}`)
+      .digest('hex');
+
+  // Constant-time compare; timingSafeEqual throws on length mismatch.
+  const a = Buffer.from(signature);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, reason: 'signature mismatch' };
+  }
+
+  return { ok: true };
+}
+
 // Zoom webhook verification endpoint (GET request - legacy method)
 router.get('/zoom', (req: Request, res: Response) => {
   const challenge = req.query.challenge as string;
@@ -60,9 +125,22 @@ router.post('/zoom', async (req: Request, res: Response) => {
       });
     }
     
+    // Verify authenticity before acting on anything. The URL-validation
+    // handshake above is deliberately exempt: Zoom sends it unsigned, and
+    // answering it only echoes a token back.
+    const auth = isAuthenticZoomWebhook(req);
+    if (!auth.ok) {
+      logger.error(`🚫 Rejected unauthenticated Zoom webhook: ${auth.reason}`, {
+        eventType: event?.event,
+        meetingId: event?.payload?.object?.id,
+      });
+      return res.status(401).json({ error: 'Invalid signature' });
+    }
+
     logger.info(`📅 Zoom webhook event: ${event.event}`, {
       meetingId: event.payload?.object?.id,
       eventType: event.event,
+      verified: auth.reason ? `UNVERIFIED (${auth.reason})` : 'signature ok',
     });
     
     // Handle different event types
