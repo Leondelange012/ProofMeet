@@ -97,6 +97,8 @@ class ZoomService {
   async verifyCredentials(): Promise<{
     ok: boolean;
     accountId?: string;
+    planType?: string;
+    accountEmail?: string;
     error?: string;
     missingConfig?: string[];
   }> {
@@ -136,7 +138,32 @@ class ZoomService {
         return { ok: false, error: 'Zoom returned no access token' };
       }
 
-      return { ok: true, accountId: ZOOM_ACCOUNT_ID };
+      // Report the account's plan type. Webhook event subscriptions require a
+      // paid plan (Pro or higher); on a Basic/free account everything can be
+      // configured and the URL validation handshake still succeeds, but Zoom
+      // never delivers events. That failure is completely silent, so surface
+      // the plan here rather than leaving it to be rediscovered.
+      let planType: string | undefined;
+      let accountEmail: string | undefined;
+      try {
+        const me = await axios.get('https://api.zoom.us/v2/users/me', {
+          headers: { Authorization: `Bearer ${response.data.access_token}` },
+          timeout: 10000,
+        });
+        const typeMap: Record<number, string> = {
+          1: 'Basic (free) - webhooks NOT delivered',
+          2: 'Licensed (Pro or higher)',
+          3: 'On-prem',
+          4: 'No meetings license',
+        };
+        planType = typeMap[me.data?.type] || `unknown (type=${me.data?.type})`;
+        accountEmail = me.data?.email;
+      } catch {
+        // Non-fatal: credentials are valid even if this lookup fails.
+        planType = 'could not determine';
+      }
+
+      return { ok: true, accountId: ZOOM_ACCOUNT_ID, planType, accountEmail };
     } catch (error: any) {
       // Surface Zoom's own reason rather than a generic message - the whole
       // point of this check is to say *why* credentials failed.
