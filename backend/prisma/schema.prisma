@@ -232,6 +232,13 @@ model AttendanceRecord {
   // cannot say what the topic was.
   meetingTopic          String?         @map("meeting_topic")
   participantReflection String?         @map("participant_reflection")
+
+  // Whether the participant consented to webcam capture for THIS meeting, and
+  // when. Recorded per-record so a court card can state plainly whether
+  // photographic verification was offered and declined, rather than implying
+  // absence of evidence means absence of attendance.
+  webcamConsentAt       DateTime?       @map("webcam_consent_at")
+  webcamConsentDeclined Boolean         @default(false) @map("webcam_consent_declined")
   
   // Status
   status              AttendanceStatus  @default(IN_PROGRESS)

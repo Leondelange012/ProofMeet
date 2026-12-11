@@ -29,6 +29,7 @@ import {
   deriveVerificationMethod,
   ActivityEvent,
 } from '../services/activityTrackingService';
+import { hashImageData } from '../services/webcamVerification';
 
 const router = Router();
 
@@ -168,6 +169,11 @@ router.get('/dashboard', async (req: Request, res: Response) => {
           // Self-report, so the dashboard can prompt where it is still missing
           meetingTopic: record.meetingTopic,
           participantReflection: record.participantReflection,
+          // Webcam consent state, so the dashboard knows whether to offer the
+          // closing photo and whether consent was already given or refused.
+          webcamConsentAt: record.webcamConsentAt,
+          webcamConsentDeclined: record.webcamConsentDeclined,
+          webcamSnapshotCount: record.webcamSnapshotCount,
           courtCard: record.courtCard ? {
             id: record.courtCard.id,
             cardNumber: record.courtCard.cardNumber,
@@ -1134,6 +1140,140 @@ router.post(
         success: false,
         error: 'Internal server error',
       });
+    }
+  }
+);
+
+/**
+ * POST /api/participant/attendance/:attendanceId/webcam-consent
+ *
+ * Record whether the participant consents to webcam verification for this
+ * meeting. Declining is a first-class outcome, not a failure: these
+ * participants are under court compulsion, and consent that cannot be
+ * refused is not consent. A declined record simply carries no photographs
+ * and says so on the court card.
+ */
+router.post(
+  '/attendance/:attendanceId/webcam-consent',
+  [body('granted').isBoolean()],
+  async (req: Request, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+      }
+
+      const participantId = req.user!.id;
+      const { attendanceId } = req.params;
+      const { granted } = req.body;
+
+      const attendance = await prisma.attendanceRecord.findFirst({
+        where: { id: attendanceId, participantId },
+        select: { id: true },
+      });
+      if (!attendance) {
+        return res.status(404).json({ success: false, error: 'Attendance record not found' });
+      }
+
+      const updated = await prisma.attendanceRecord.update({
+        where: { id: attendanceId },
+        data: granted
+          ? { webcamConsentAt: new Date(), webcamConsentDeclined: false }
+          : { webcamConsentAt: null, webcamConsentDeclined: true },
+        select: { id: true, webcamConsentAt: true, webcamConsentDeclined: true },
+      });
+
+      logger.info(`Webcam consent ${granted ? 'granted' : 'declined'} for attendance ${attendanceId}`);
+      res.json({ success: true, data: updated });
+    } catch (error: any) {
+      logger.error('Webcam consent error:', error);
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
+  }
+);
+
+/**
+ * POST /api/participant/attendance/:attendanceId/snapshot
+ *
+ * Store a webcam snapshot. Captured at the start and end of a meeting -
+ * "bookend" verification - because Zoom holds the camera exclusively while a
+ * meeting is running, so continuous capture is not possible without the
+ * Meeting SDK.
+ *
+ * IMPORTANT, and it must be described this way everywhere it surfaces:
+ * bookend snapshots evidence presence at the START and END of a meeting.
+ * They do NOT prove continuous attendance. Someone could leave in between.
+ *
+ * Images are stored, not just hashed. A hash of an image nobody kept proves
+ * only that some image once existed unaltered, which is not evidence a court
+ * can weigh. The hash accompanies the image for integrity.
+ */
+router.post(
+  '/attendance/:attendanceId/snapshot',
+  [
+    body('photoData').isString().isLength({ min: 100 }),
+    body('position').isIn(['START', 'END']),
+    body('faceDetected').optional().isBoolean(),
+    body('metadata').optional().isObject(),
+  ],
+  async (req: Request, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+      }
+
+      const participantId = req.user!.id;
+      const { attendanceId } = req.params;
+      const { photoData, position, faceDetected, metadata } = req.body;
+
+      const attendance = await prisma.attendanceRecord.findFirst({
+        where: { id: attendanceId, participantId },
+        select: { id: true, joinTime: true, webcamConsentAt: true },
+      });
+      if (!attendance) {
+        return res.status(404).json({ success: false, error: 'Attendance record not found' });
+      }
+
+      // Refuse without recorded consent. Capturing a face because a client
+      // asked nicely is not acceptable for this data.
+      if (!attendance.webcamConsentAt) {
+        return res.status(403).json({
+          success: false,
+          error: 'Webcam consent has not been granted for this attendance record',
+        });
+      }
+
+      const minuteIntoMeeting = Math.max(
+        0,
+        Math.floor((Date.now() - attendance.joinTime.getTime()) / 60000)
+      );
+
+      const snapshot = await prisma.webcamSnapshot.create({
+        data: {
+          attendanceRecordId: attendanceId,
+          participantId,
+          photoUrl: photoData,
+          photoHash: hashImageData(photoData),
+          capturedAt: new Date(),
+          minuteIntoMeeting,
+          faceDetected: Boolean(faceDetected),
+          metadata: { ...(metadata || {}), position },
+        },
+        select: { id: true, photoHash: true, capturedAt: true, minuteIntoMeeting: true, faceDetected: true },
+      });
+
+      // Keep the denormalised counter on the attendance record in step.
+      await prisma.attendanceRecord.update({
+        where: { id: attendanceId },
+        data: { webcamSnapshotCount: { increment: 1 } },
+      });
+
+      logger.info(`Webcam snapshot stored (${position}) for attendance ${attendanceId}`);
+      res.status(201).json({ success: true, data: snapshot });
+    } catch (error: any) {
+      logger.error('Webcam snapshot error:', error);
+      res.status(500).json({ success: false, error: 'Internal server error' });
     }
   }
 );

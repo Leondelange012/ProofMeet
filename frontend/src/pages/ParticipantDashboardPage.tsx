@@ -31,6 +31,7 @@ import { useAuthStoreV2 } from '../hooks/useAuthStore-v2';
 import { useWebSocketConnection, useWebSocketEvents } from '../hooks/useWebSocket';
 import CourtCardViewer from '../components/CourtCardViewer';
 import MeetingSelfReport from '../components/MeetingSelfReport';
+import WebcamBookendCapture from '../components/WebcamBookendCapture';
 import axios from 'axios';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'https://proofmeet-backend-production.up.railway.app/api';
@@ -420,6 +421,20 @@ const ParticipantDashboardPage: React.FC = () => {
                         participantReflection={record.participantReflection}
                         onSaved={() => loadDashboard(true)}
                       />
+                    )}
+
+                    {/* Closing bookend photo. Offered after the meeting, when
+                        Zoom has released the camera. */}
+                    {record.status === 'COMPLETED' && !record.webcamConsentDeclined && (
+                      <Box sx={{ mt: 1 }}>
+                        <WebcamBookendCapture
+                          attendanceId={record.id}
+                          token={token || ''}
+                          position="END"
+                          alreadyConsented={Boolean(record.webcamConsentAt)}
+                          onDone={() => loadDashboard(true)}
+                        />
+                      </Box>
                     )}
                   </Box>
                 </Grid>

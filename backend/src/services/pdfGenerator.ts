@@ -64,6 +64,16 @@ interface AuditTrailMetrics {
   activityEvents: number;
   verificationMethod: string;
   confidenceLevel: string;
+  /**
+   * Bookend photographic verification. Deliberately a structured value rather
+   * than a bare count, so the card can state what the photographs do and do
+   * not evidence instead of leaving a reader to guess.
+   */
+  photoVerification?: {
+    snapshotCount: number;
+    consentGiven: boolean;
+    consentDeclined: boolean;
+  };
 }
 
 interface CourtCardPDFData {
@@ -127,6 +137,31 @@ export function verificationMethodLabel(method: string | null | undefined): stri
     default:
       return 'Not recorded';
   }
+}
+
+/**
+ * Plain-language description of bookend photographic verification.
+ *
+ * States the limitation explicitly. Two photographs evidence presence at the
+ * start and end of a meeting; they do NOT establish continuous attendance,
+ * and a court card must not let a reader assume otherwise. A declined record
+ * says so, so that absence of photographs is not read as absence of the
+ * participant.
+ */
+export function photoVerificationLabel(
+  pv: { snapshotCount: number; consentGiven: boolean; consentDeclined: boolean } | undefined
+): string {
+  if (!pv) return 'Not recorded';
+  if (pv.consentDeclined) {
+    return 'Offered and declined by the participant (optional; no penalty applies)';
+  }
+  if (!pv.consentGiven || pv.snapshotCount === 0) {
+    return 'Not provided';
+  }
+  if (pv.snapshotCount === 1) {
+    return '1 photograph captured — evidences presence at one end of the meeting only';
+  }
+  return `${pv.snapshotCount} photographs captured at the start and end — evidences presence at those points, not continuous attendance`;
 }
 
 /**
@@ -476,6 +511,9 @@ export async function generateCourtCardHTML(data: CourtCardPDFData): Promise<str
         </div>
         <div>
           <strong>Verification Method:</strong> ${verificationMethodLabel(data.auditTrail.verificationMethod)}
+        </div>
+        <div>
+          <strong>Photo Verification:</strong> ${photoVerificationLabel(data.auditTrail.photoVerification)}
         </div>
         <div>
           <strong>Confidence Level:</strong> <span style="color: ${data.auditTrail.confidenceLevel === 'HIGH' ? '#2e7d32' : data.auditTrail.confidenceLevel === 'MEDIUM' ? '#f57c00' : '#666'}; font-weight: bold;">${data.auditTrail.confidenceLevel}</span>

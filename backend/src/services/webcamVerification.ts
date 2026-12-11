@@ -242,33 +242,54 @@ export function createSnapshotReport(result: SnapshotVerificationResult): string
 /**
  * Privacy notice for webcam verification
  */
+/**
+ * Privacy notice shown before any webcam capture.
+ *
+ * Rewritten 2026-12-11. The previous version stated that actual images were
+ * NOT collected, which became false when image storage was implemented -
+ * collecting photographs under a notice promising otherwise would be a
+ * serious compliance failure. A hash alone was also not usable as evidence:
+ * a hash of an image nobody retained proves only that some image once
+ * existed unaltered.
+ *
+ * Keep this notice and the implementation in step. If storage behaviour
+ * changes, change this text in the same commit.
+ */
 export const WEBCAM_PRIVACY_NOTICE = `
 Webcam Verification Privacy Notice
 ===================================
 
-ProofMeet uses optional webcam verification to enhance attendance accuracy.
+ProofMeet offers optional webcam verification to strengthen proof of
+attendance. Taking part is your choice.
 
-What we collect:
-- Cryptographic hashes of snapshot images (NOT the actual images)
-- Face detection results (yes/no)
-- Confidence scores
-- Timestamp and device information
+What we collect, if you agree:
+- Two photographs: one just before you join a meeting, one just after you
+  leave
+- A cryptographic hash (SHA-256) of each photograph, so it can be shown the
+  image was not altered afterwards
+- Whether a face was detected in the photograph
+- The time each photograph was taken, and basic camera information
 
-What we DON'T collect:
-- Actual webcam images
-- Facial recognition or identification
-- Personal biometric data
+Where the photographs go:
+- They are stored securely and are NOT shown on dashboards
+- Only your assigned Court Representative can retrieve them, and only if
+  your attendance record is questioned
+- They are automatically deleted after 30 days
+- You can ask for immediate deletion at any time
 
-Data retention:
-- All verification data is automatically deleted after 30 days
-- You can request immediate deletion at any time
+What these photographs do and do not show:
+- They evidence that you were present at the START and at the END of a
+  meeting
+- They do NOT prove you were present throughout, and ProofMeet does not
+  claim that they do
 
 Your rights:
-- Webcam verification is OPTIONAL
-- You can revoke consent at any time
-- Attendance can still be verified without webcam
-- No penalty for declining webcam verification
+- Webcam verification is OPTIONAL and you may decline
+- Declining carries NO penalty, and your attendance is still recorded
+- Your court card will simply note that photographic verification was
+  offered and declined
+- You can withdraw consent at any time
 
-This feature complies with GDPR, CCPA, and other privacy regulations.
+If you are unsure, you may decline now and decide later.
 `;
 

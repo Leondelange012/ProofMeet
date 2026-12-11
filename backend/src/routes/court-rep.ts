@@ -897,7 +897,11 @@ router.get('/participant/:participantId/court-card-pdf', async (req: Request, re
       const videoOnPercentage = metadata.videoOnPercentage || 0;
       const videoOnDurationMin = metadata.videoOnDurationMin || 0;
       const videoOffPeriods = metadata.videoOffPeriods || [];
-      const totalSnapshots = metadata.totalSnapshots || 0;
+      // Use the real stored count, not metadata.totalSnapshots - nothing ever
+      // wrote that field, so it was permanently 0 (same reader/writer
+      // mismatch as the old data.videoActive bug).
+      const totalSnapshots =
+        (mostRecentAttendance as any).webcamSnapshotCount ?? metadata.totalSnapshots ?? 0;
       const snapshotsWithFace = metadata.snapshotsWithFace || 0;
       const leaveRejoinPeriods = metadata.leaveRejoinPeriods || [];
       const timeBreakdown = metadata.timeBreakdown || {};
@@ -916,6 +920,14 @@ router.get('/participant/:participantId/court-card-pdf', async (req: Request, re
         activityEvents: timelineEvents.length,
         verificationMethod: mostRecentCourtCard.verificationMethod || 'SCREEN_ACTIVITY',
         confidenceLevel: mostRecentCourtCard.confidenceLevel || 'MEDIUM',
+        // Photographic verification state, so the court card can describe it
+        // accurately rather than leaving a reader to infer meaning from a
+        // bare snapshot count.
+        photoVerification: {
+          snapshotCount: totalSnapshots,
+          consentGiven: Boolean((mostRecentAttendance as any).webcamConsentAt),
+          consentDeclined: Boolean((mostRecentAttendance as any).webcamConsentDeclined),
+        },
         // Enhanced metrics
         totalSnapshots,
         snapshotsWithFace,
