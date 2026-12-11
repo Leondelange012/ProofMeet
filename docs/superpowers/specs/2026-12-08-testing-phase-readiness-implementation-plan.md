@@ -214,6 +214,16 @@ Observations recorded for the memory bank (Step 24):
 
 3. **`CompliancePage.tsx` is entirely hardcoded mock data** — fabricated attendance history dated 2024, compliance periods labelled "October 2023". A tester opening Compliance sees invented records in a court-compliance product. Not yet fixed; see Step 12a below.
 
+### Findings from the live test session (2026-12-11)
+
+4. **No password reset exists.** Both founders were locked out of their own prior-round accounts within minutes. See Step 12b.
+
+5. **Unmatched webhook events are silently discarded.** A meeting created directly in Zoom rather than through ProofMeet is never tracked, and nothing records that fact. The first attempt at the test session was lost this way. See Step 12c.
+
+6. **Court Rep test meetings do not appear in the participant's default meeting list.** The participant had to search by Zoom ID to find it. The meeting carries `program: "TEST"`, which is likely excluded from default listings — plausible for the 1,800-meeting public directory, but wrong for a meeting the participant's own Court Rep just created for them. Needs a decision: surface assigned/test meetings separately rather than relying on search.
+
+7. **Attendance percentage is relative to the meeting's configured duration, not the time the participant was expected to attend.** The test meeting was created at 30 minutes; a participant staying 15 scores 50% and fails the 80% threshold. Correct arithmetic, but a Court Rep creating a test meeting has no indication that duration directly determines pass/fail.
+
 ### Step 8 — Derive `verificationMethod` from the timeline
 
 The highest-value fix in this plan. `finalizationService.ts:130` currently hardcodes `verificationMethod: 'ZOOM_WEBHOOK'` on every finalized record, which makes the `MISSING_VERIFICATION_DATA` rule at `fraudDetection.ts:154-164` unable to ever fire — a safeguard disabled by a label.
@@ -332,6 +342,55 @@ Two options, user's call:
 **Recommendation: remove it for this round, wire it afterwards.** Shipping a fabricated-data page to a tester risks them reporting it as a data-integrity bug — or worse, believing it.
 
 **Done when:** no screen presents data that did not come from the API.
+
+### Step 12b — Add a password reset path
+
+Added 2026-12-11, discovered during the live test session. **There is no
+password reset anywhere in the codebase** — no forgot-password endpoint, no
+reset token, no admin reset. `grep -rn "reset-password\|forgot-password\|resetToken"` returns nothing.
+
+Both the founder and the co-founder were locked out of their own accounts
+from the previous testing round within minutes of starting. Recovery
+required editing `passwordHash` directly in the production database.
+
+This compounds with two existing conditions:
+
+- Email verification is disabled, so there is no verified address to send a
+  reset to by the normal route — though Component 3f now makes sending
+  possible.
+- The "Email already registered" error is a dead end: it tells the user the
+  address is taken but offers no next step, no sign-in link, no reset.
+
+**For a round that adds testers over time, this will recur.** A locked-out
+tester has no self-service path and will simply stop testing.
+
+Minimum viable scope: a `POST /auth/forgot-password` issuing a short-lived
+token, a reset page consuming it, and a "Forgot password?" link on the login
+form plus a "sign in instead" affordance on the already-registered error.
+Email transport now exists, so this is bounded work.
+
+**Done when:** a user who has forgotten their password can recover it
+without anyone touching the database.
+
+### Step 12c — Surface unmatched webhook events
+
+Added 2026-12-11. A meeting started directly in Zoom rather than through
+ProofMeet is invisible: `handleParticipantJoined` looks the meeting up by
+`zoomId` (`zoom-webhooks.ts:281`), finds nothing, and returns early. The
+same happens when a participant's Zoom account email does not match their
+ProofMeet email.
+
+In both cases the event is **silently discarded**. The system cannot tell
+the difference between "no webhooks were sent" and "webhooks arrived but
+matched nothing" — which is exactly the ambiguity that made diagnosing the
+first failed test session slow.
+
+Log unmatched webhook events with the incoming `zoomId` and participant
+email, and expose a count via `/api/admin/email-health`-style monitoring.
+Cheap, and it converts a silent failure into an obvious one.
+
+**Done when:** a webhook that matches no meeting or no participant leaves a
+visible trace.
 
 ### Step 13 — Deploy Phase 2
 
