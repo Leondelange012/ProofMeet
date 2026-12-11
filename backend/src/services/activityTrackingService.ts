@@ -206,7 +206,7 @@ export { normalizeTimeline };
  * carry it under `metadata.source`. Both shapes exist in stored timelines,
  * so every reader has to check both (see zoom-webhooks.ts:147).
  */
-function getEventSource(event: any): string | undefined {
+export function getEventSource(event: any): string | undefined {
   return event?.metadata?.source || event?.source;
 }
 

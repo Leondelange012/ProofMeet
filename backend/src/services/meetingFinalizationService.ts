@@ -11,6 +11,7 @@ import { analyzeAttendanceEngagement } from './engagementDetection';
 import { runFraudDetection, shouldAutoReject, needsManualReview } from './fraudDetection';
 import { createAttendanceBlock } from './attendanceLedger';
 import { queueDailyDigest } from './emailService';
+import { deriveVerificationMethod } from './activityTrackingService';
 
 const prisma = new PrismaClient();
 
@@ -121,6 +122,14 @@ export async function finalizePendingMeetings(): Promise<void> {
           const finalActiveDuration = activeDurationMin > 0 ? activeDurationMin : totalDurationMinutes;
           const finalIdleDuration = idleDurationMin > 0 ? idleDurationMin : 0;
 
+          // Record how this attendance was actually evidenced. This path was
+          // missed when the other three completion paths were fixed on
+          // 2026-12-10, so auto-completed records were left with
+          // verificationMethod null - which reads as "not recorded" on a
+          // court card and leaves the MISSING_VERIFICATION_DATA fraud rule
+          // with nothing to evaluate. Confirmed by the 2026-12-11 live test.
+          const derivedVerification = deriveVerificationMethod({ events: timeline });
+
           await prisma.attendanceRecord.update({
             where: { id: record.id },
             data: {
@@ -130,6 +139,7 @@ export async function finalizePendingMeetings(): Promise<void> {
               activeDurationMin: finalActiveDuration,
               idleDurationMin: finalIdleDuration,
               attendancePercent,
+              ...(derivedVerification ? { verificationMethod: derivedVerification } : {}),
               // @ts-ignore
               metadata: Object.assign(
                 {},

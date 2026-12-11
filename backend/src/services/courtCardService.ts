@@ -9,6 +9,7 @@ import {
   createTrustedTimestamp 
 } from './digitalSignatureService';
 import { logCourtCardGenerated, logDigitalSignature } from './auditService';
+import { getEventSource } from './activityTrackingService';
 
 interface Violation {
   type: string;
@@ -106,10 +107,20 @@ function validateAttendance(
     return [];
   })();
   
-  // Count activity heartbeats
-  const activityEvents = events.filter((e: any) => e.source === 'FRONTEND_MONITOR');
-  const activeHeartbeats = events.filter((e: any) => e.type === 'ACTIVE' && e.source === 'FRONTEND_MONITOR').length;
-  const idleHeartbeats = events.filter((e: any) => e.type === 'IDLE' && e.source === 'FRONTEND_MONITOR').length;
+  // Count activity heartbeats.
+  //
+  // These previously read `e.source` only. Browser heartbeats write their
+  // source to `e.metadata.source` (see participant.ts track-activity), so the
+  // filter matched nothing and EVERY browser-tracked record was stamped
+  // "no activity heartbeats received" on its court card - a false violation
+  // that blamed the participant for closing a tab they had open. Confirmed by
+  // the 2026-12-11 live test, where 28 heartbeats were counted as 0.
+  //
+  // getEventSource handles both shapes, as zoom-webhooks.ts already did.
+  const isFrontendHeartbeat = (e: any) => getEventSource(e) === 'FRONTEND_MONITOR';
+  const activityEvents = events.filter(isFrontendHeartbeat);
+  const activeHeartbeats = events.filter((e: any) => e.type === 'ACTIVE' && isFrontendHeartbeat(e)).length;
+  const idleHeartbeats = events.filter((e: any) => e.type === 'IDLE' && isFrontendHeartbeat(e)).length;
   
   // Rule 1: Must be active for at least 40% of time attended
   // Lowered from 80% to 40% - Recovery meetings are listening-focused
@@ -495,10 +506,28 @@ export async function generateCourtCard(attendanceRecordId: string): Promise<any
     
     const meeting = attendance.externalMeeting;
     
-    // CRITICAL FIX: Use meetingDate (actual Zoom meeting start) as the scheduled start time
-    // This works for both TEST meetings (one-time) and recurring meetings (AA/NA)
-    // The meetingDate field is set when the participant joins and represents when the meeting actually started
-    if (attendance.meetingDate) {
+    // meetingDate is a DATE-ONLY column (@db.Date in schema.prisma), so it
+    // always reads back as midnight UTC - it can never represent the time a
+    // meeting started.
+    //
+    // Treating it as a scheduled start produced a CRITICAL lateness violation
+    // on EVERY court card, scaled to the time of day: a 14:05 join was
+    // reported as "846 min late". The 2026-01-28 fix that introduced this
+    // replaced createdAt (which gave "304 min late") with meetingDate, which
+    // is wrong in a different way.
+    //
+    // Until a real scheduled-start timestamp is stored, we cannot evaluate
+    // the attendance window at all - so we decline to, rather than assert a
+    // violation we cannot substantiate. Same principle as reporting unknown
+    // video state rather than claiming the camera was off.
+    const meetingDateIsDateOnly =
+      !!attendance.meetingDate &&
+      attendance.meetingDate.getUTCHours() === 0 &&
+      attendance.meetingDate.getUTCMinutes() === 0 &&
+      attendance.meetingDate.getUTCSeconds() === 0 &&
+      attendance.meetingDate.getUTCMilliseconds() === 0;
+
+    if (attendance.meetingDate && !meetingDateIsDateOnly) {
       scheduledStartTime = new Date(attendance.meetingDate);
       scheduledEndTime = new Date(scheduledStartTime);
       scheduledEndTime.setMinutes(scheduledEndTime.getMinutes() + meetingDurationMin);
@@ -515,6 +544,11 @@ export async function generateCourtCard(attendanceRecordId: string): Promise<any
       } else {
         logger.info(`   ✅ Joined ${Math.abs(minutesLate)} minutes before meeting started`);
       }
+    } else if (meetingDateIsDateOnly) {
+      logger.warn(
+        '⚠️  meetingDate is date-only (midnight) - attendance window validation skipped. ' +
+          'A real scheduled-start timestamp is needed to evaluate lateness.'
+      );
     } else {
       logger.warn('⚠️  No meetingDate available - attendance window validation skipped');
     }
