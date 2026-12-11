@@ -1,7 +1,19 @@
 # ProofMeet System Memory Bank
 
-**Last Updated**: 2026-02-09  
+**Last Updated**: 2026-12-11
 **Purpose**: Critical system knowledge and architecture reference
+
+> **Picking this project up after a pause? Start here:**
+> ```bash
+> cd backend && npm run readiness
+> ```
+> Nine checks against production — backend, sync freshness, meeting volume,
+> upstream feed, Zoom credentials, email delivery, webhook endpoint, meeting
+> search, frontend. Each prints the number behind its verdict. This replaces
+> the day of archaeology that the last two pickups each began with.
+>
+> If `node` fails to read files with `EUNKNOWN: unknown error, read`, the
+> OneDrive copy is dehydrated — see "Local environment traps" below.
 
 ---
 
@@ -53,7 +65,14 @@
 ### Core Services
 
 #### `backend/src/services/meetingSyncService.ts`
-- **Main sync logic** for all meeting sources (AA, NA, SMART)
+- **Main sync logic** for all meeting sources. Only **AA and NA** actually
+  produce meetings. `fetchSMARTMeetings()` is a stub that logs "not yet
+  implemented (requires scraping)" and returns an empty array, as is the
+  In The Rooms source — so the directory holds zero SMART meetings. The
+  README and field guide no longer advertise SMART. The participant program
+  dropdown is data-driven from `/api/participant/meetings/programs`, which
+  returns only programs actually present, so SMART never renders as an
+  option.
 - `syncAllMeetings()` - Orchestrates full sync
 - `fetchAAMeetingGuideMeetings()` - AA-specific sync (direct JSON access)
 - **Direct access** - no proxy needed for aa-intergroup.org
@@ -187,9 +206,200 @@ WHERE "zoomId" LIKE '%908141096%';
 
 ---
 
+## 🎥 Attendance Tracking — how it actually works
+
+**This section exists because its absence cost real time.** The memory bank
+was entirely sync-focused, so the distinction below was lost over a
+ten-month pause and had to be rediscovered from scratch.
+
+There are **two independent tracking paths**:
+
+### Path A — Browser activity tracking
+`frontend/src/components/ActivityMonitor.tsx` runs inside the ProofMeet tab,
+listening to `mousemove`, `mousedown`, `scroll`, `touchstart` and
+`visibilitychange`, plus a tab-focus timer. It heartbeats to
+`POST /api/participant/track-activity`, and on sustained tab blur fires
+`leave-meeting-temp` / `rejoin-meeting`.
+
+Events carry `metadata.source = 'FRONTEND_MONITOR'`.
+
+Works for **any** meeting — but measures presence on a web page, not
+presence in a meeting.
+
+### Path B — Zoom webhooks
+`backend/src/routes/zoom-webhooks.ts` handles `meeting.participant_joined`,
+`_left`, `_video_on`, `_video_off`. Events carry top-level
+`source = 'ZOOM_WEBHOOK'` and Zoom's server-side timestamps. Far stronger
+evidence.
+
+**Readers must check both shapes** — top-level `source` for webhook events,
+`metadata.source` for browser events. See `getEventSource()` in
+`activityTrackingService.ts`.
+
+### When Path B is available — the critical constraint
+
+Zoom's docs: *"The meeting host must be a user in your account or a user in
+any other accounts that have installed your webhook-enabled app."*
+
+Court Rep **test meetings** are on the ProofMeet Zoom account, so webhooks
+fire. The ~1,800 synced **external AA/NA meetings** belong to other people,
+so they almost certainly do not.
+
+**STATUS: pending empirical confirmation** via a live Court Rep test meeting
+(Phase 3, Step 16 of the 2026-12-08 implementation plan). Update this
+section the moment that result is in — it determines what can truthfully be
+claimed to a court about external meetings.
+
+### Zoom API capability limits (researched 2026-12-09)
+
+| Signal | Available via webhook? |
+|---|---|
+| Join / leave + timestamps | **Yes** |
+| Camera on/off | **Almost certainly not** |
+| Mic mute/unmute | **No** — Zoom has no such event |
+| Raise hand | **No** — open feature request, never shipped |
+| Screen share | Yes |
+
+The code subscribes to `meeting.participant_video_on` / `_video_off`, and no
+evidence of those events exists in Zoom's catalogue. `courtCardService.ts`
+logs *"No VIDEO_ON/OFF events found — video state UNKNOWN"*, which is
+probably the normal path.
+
+**The Zoom Meeting SDK is the unlock for both problems** — it emits a
+`user-updated` event covering mute, video and raise hand, observable for any
+meeting because the client runs in our page. See
+`docs/superpowers/specs/2026-12-09-product-roadmap.md`.
+
+### `verificationMethod` — do not hardcode it
+
+`finalizationService.ts` once wrote `verificationMethod: 'ZOOM_WEBHOOK'` on
+every finalized record regardless of evidence. That also made the
+`MISSING_VERIFICATION_DATA` fraud rule (`fraudDetection.ts`) permanently
+unable to fire, since it tests for the absence of that exact value.
+
+Now derived by `deriveVerificationMethod()` from the timeline:
+webhook events → `ZOOM_WEBHOOK`, browser only → `SCREEN_ACTIVITY`, both →
+`BOTH`. Surfaced to readers in plain language via
+`verificationMethodLabel()` (backend `pdfGenerator.ts`, frontend
+`utils/verificationMethod.ts`).
+
+### Engagement scoring — video state is three-valued
+
+`engagementDetection.ts` previously read `data.videoActive` /
+`data.audioActive`, **fields nothing ever wrote**, so the heaviest-weighted
+component was permanently zero and `NO_VIDEO` was flagged on every record.
+
+Video is now `ON` / `OFF` / `UNKNOWN`. Unobservable components are dropped
+and remaining weights renormalised, with a **75-point ceiling** when video
+is unknown — because renormalising alone scored video-`UNKNOWN` at 100
+against video-`ON` at 85, so not knowing outranked knowing. Audio is
+likewise treated as unobservable rather than absent.
+
+---
+
+## 📧 Email — working since 2026-12-10
+
+**Before that date ProofMeet had never sent a single email.** `emailService`
+only logged `[EMAIL MOCK]` lines with the SendGrid call commented out, and
+no cron ever drained the digest queue. 14 digests had accumulated going back
+to 2025-11-03, none ever attempted.
+
+**Infrastructure:**
+
+| Piece | Value |
+|---|---|
+| Domain | `proofmeet.net` — Cloudflare Registrar + DNS, renews 2027-12-10 |
+| Sending | SendGrid, domain-authenticated (`em4196.proofmeet.net`) |
+| **Trial expiry** | **2027-02-07** — sending stops silently after this |
+| From address | `noreply@proofmeet.net` (`EMAIL_FROM`, or `SENDGRID_FROM_EMAIL`) |
+| Receiving | Cloudflare Email Routing → `proofmeet.ops@gmail.com` |
+| Test Court Rep inbox | `courtrep-test@proofmeet.net` |
+| DMARC | `p=reject` — **strict** |
+
+**`p=reject` means mail failing authentication is refused outright, not
+spam-foldered.** Any new sending service must complete domain authentication
+*before* sending anything, or every message hard-bounces.
+
+**Never use a `.test` address for anything that must receive mail** — it is
+a reserved, non-routable TLD. The test Court Rep was originally
+`readiness-rep@proofmeet.test` and could never have received a digest.
+
+Digest cron runs **03:00 daily**, after the 02:00 sync. It skips the run
+when email is unconfigured rather than churning the queue into `FAILED`.
+
+`DigestStatus` has a `SKIPPED` value for digests deliberately retired
+without sending — distinct from `FAILED`, which claims a send was attempted.
+Retire a backlog with `scripts/skip-stale-digests.ts` (dry run by default).
+
+**Email links**: always route through `getFrontendUrl()`. Several templates
+once interpolated `FRONTEND_URL` with no fallback, producing links reading
+literally `undefined/court-rep/dashboard`.
+
+---
+
+## ⚠️ Local environment traps
+
+**OneDrive dehydration.** The repo lives under OneDrive and files are often
+cloud placeholders. `node` fails on them with `EUNKNOWN: unknown error,
+read` — including `package.json`, which looks like corruption but isn't. Fix
+with `attrib +P -U "<path>\*" /s /d` to pin them.
+
+**Git ref failures.** Pushes can fail to update `refs/remotes/origin/main`
+on OneDrive. Fix: `git config windows.appendAtomically false`.
+
+**`DATABASE_URL` in `backend/.env` points at PRODUCTION**
+(`switchyard.proxy.rlwy.net`). Never run `prisma migrate dev` here — it is
+built for dev databases and can prompt to reset. Use `prisma migrate deploy`,
+which is forward-only.
+
+**Railway does not apply migrations.** `railway.json` sets
+`startCommand: "npm start"`, not `start:with-migrate`. A pushed migration
+does **not** reach production on deploy — run `prisma migrate deploy`
+manually.
+
+**Schema drift exists.** `prisma migrate status` reports "up to date"
+because it only compares migration history, not actual schema.
+`prisma migrate diff` reveals an index `court_cards_signatures_idx` present
+in the database but not the schema, and `court_cards.violations` /
+`validation_status` nullable in the database but `NOT NULL` in the schema.
+**Write migrations by hand** — a generated one would try to drop that index
+and could fail on existing NULL rows. This is also why switching Railway to
+auto-migrate is not yet safe.
+
+**Every deploy triggers a full sync.** `initializeCronJobs(true)` at
+`index.ts:165` runs an initial sync 30s after startup — an 8.4 MB fetch and
+~2 minutes per restart.
+
+---
+
 ## 🚨 Monitoring Setup
 
-### Health Check Endpoint
+### Health Check Endpoints
+
+All live behind `requireAdminSecret`, which reads **`ADMIN_SECRET_KEY`**
+(not `ADMIN_SECRET`) and accepts either an `x-admin-secret` header **or an
+`?adminSecret=` query param** — the query form is what makes external uptime
+monitoring possible.
+
+| Endpoint | Purpose | 503 when |
+|---|---|---|
+| `/api/admin/sync-health` | Meeting sync status | CRITICAL |
+| `/api/admin/zoom-health` | Zoom credentials valid | invalid/unset |
+| `/api/admin/email-health` | Email configured + digest backlog | unsendable |
+| `/api/admin/system-health` | Users, meetings, attendance, cards | — |
+| `/api/admin/sync-statistics` | Per-program meeting counts | — |
+| `/api/admin/meeting-stats` | Meeting counts by program/format | — |
+| `/api/admin/digest-queue` | Pending digest rows | — |
+| `/api/admin/check-meeting/:zoomId` | Is a specific meeting present | — |
+
+Note `/api/admin/test-meeting-apis` checks the **meeting source feeds**, not
+Zoom, writes results only to the log, and still probes the legacy pre-2026
+`buildProxyUrl` path. Not useful programmatically.
+
+**Routes are double-mounted** at both `/api/*` and `/api/v2/*`
+(`index.ts:126-141`).
+
+### Legacy single-endpoint reference
 ```bash
 GET /api/admin/sync-health
 Header: x-admin-secret: YOUR_SECRET
@@ -320,10 +530,17 @@ WHERE "zoomId" LIKE '%908141096%';
 - **Meeting Guide Spec**: https://github.com/code4recovery/spec
 
 ### Internal Docs
-- **Complete Fix Guide**: `MEETING_SYNC_FIXED.md`
-- **User Summary**: `SUMMARY_FOR_USER.md`
-- **Quick Reference**: `SYNC_QUICK_REFERENCE.md`
-- **Investigation**: `MEETING_SYNC_INVESTIGATION.md`
+
+> The four files previously listed here (`MEETING_SYNC_FIXED.md`,
+> `SUMMARY_FOR_USER.md`, `SYNC_QUICK_REFERENCE.md`,
+> `MEETING_SYNC_INVESTIGATION.md`) were deleted by the 2026-02-10 repository
+> cleanup. Current docs:
+
+- **Testing readiness design**: `docs/superpowers/specs/2026-12-08-testing-phase-readiness-design.md`
+- **Implementation plan**: `docs/superpowers/specs/2026-12-08-testing-phase-readiness-implementation-plan.md`
+- **Product roadmap**: `docs/superpowers/specs/2026-12-09-product-roadmap.md`
+- **Field testing guide**: `FIELD_USER_GUIDE.md`
+- **Tracking rules**: `docs/TRACKING_AND_VALIDATION_RULES.md`
 
 ### Database Schema
 ```prisma
