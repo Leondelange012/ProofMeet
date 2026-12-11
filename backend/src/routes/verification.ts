@@ -303,7 +303,7 @@ router.get(
             confidenceLevel: card.confidenceLevel,
             generatedAt: card.generatedAt,
             isTampered: card.isTampered,
-            verificationUrl: `${process.env.FRONTEND_URL || 'https://proofmeet.vercel.app'}/verify/${card.id}`,
+            verificationUrl: `${process.env.FRONTEND_URL || 'https://proof-meet-frontend.vercel.app'}/verify/${card.id}`,
           })),
         },
       });
@@ -392,7 +392,7 @@ router.get(
             validationStatus: (card as any).validationStatus,
             confidenceLevel: card.confidenceLevel,
             isTampered: card.isTampered,
-            verificationUrl: `${process.env.FRONTEND_URL || 'https://proofmeet.vercel.app'}/verify/${card.id}`,
+            verificationUrl: `${process.env.FRONTEND_URL || 'https://proof-meet-frontend.vercel.app'}/verify/${card.id}`,
           })),
         },
       });

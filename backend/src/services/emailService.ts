@@ -33,6 +33,21 @@ function getFromAddress(): string | undefined {
   return process.env.EMAIL_FROM || process.env.SENDGRID_FROM_EMAIL;
 }
 
+/**
+ * Base URL for links in emails.
+ *
+ * Several templates interpolated process.env.FRONTEND_URL with no fallback,
+ * so an unset variable produced links reading literally
+ * "undefined/court-rep/dashboard" - which is what a recipient sees as
+ * "can't reach this website". Always resolve to something real.
+ */
+function getFrontendUrl(): string {
+  return (
+    process.env.FRONTEND_URL?.replace(/\/+$/, '') ||
+    'https://proof-meet-frontend.vercel.app'
+  );
+}
+
 /** Whether real delivery is configured. Surfaced by /api/admin/email-health. */
 export function getEmailConfig(): {
   configured: boolean;
@@ -104,7 +119,7 @@ async function sendEmail(template: EmailTemplate): Promise<boolean> {
  * Send email verification
  */
 export async function sendVerificationEmail(email: string, token: string): Promise<void> {
-  const verificationUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/verify-email/${token}`;
+  const verificationUrl = `${getFrontendUrl()}/verify-email/${token}`;
   
   const template: EmailTemplate = {
     to: email,
@@ -242,7 +257,7 @@ export async function sendDailyDigest(courtRepId: string, digestDate: Date): Pro
       <h3>✅ Completed Meetings</h3>
       <pre>${meetingsList}</pre>
 
-      <p><a href="${process.env.FRONTEND_URL}/court-rep/dashboard">View Full Dashboard</a></p>
+      <p><a href="${getFrontendUrl()}/court-rep/dashboard">View Full Dashboard</a></p>
       
       <hr>
       <p style="color: #666; font-size: 12px;">
@@ -264,7 +279,7 @@ Officer ${courtRep.firstName} ${courtRep.lastName},
 ✅ COMPLETED MEETINGS
 ${meetingsList}
 
-View Full Dashboard: ${process.env.FRONTEND_URL}/court-rep/dashboard
+View Full Dashboard: ${getFrontendUrl()}/court-rep/dashboard
 
 ---
 ProofMeet Court Compliance System
@@ -380,7 +395,7 @@ export async function sendAttendanceConfirmation(
 
       <p>Your Court Card has been automatically sent to your Court Representative.</p>
       
-      <p><a href="${process.env.FRONTEND_URL}/participant/my-attendance">View Full History</a></p>
+      <p><a href="${getFrontendUrl()}/participant/dashboard">View Full History</a></p>
     `,
     text: `
 Attendance Confirmed
