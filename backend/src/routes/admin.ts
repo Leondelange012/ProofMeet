@@ -7,6 +7,7 @@ import { processPendingDigests, getEmailConfig } from '../services/emailService'
 import { syncAllMeetings, testMeetingAPIs } from '../services/meetingSyncService';
 import { checkSyncHealth, getSyncStatistics, checkMeetingExists } from '../services/syncMonitoringService';
 import { zoomService } from '../services/zoomService';
+import { getWebhookAuthStatus } from './zoom-webhooks';
 
 const router = Router();
 
@@ -400,6 +401,21 @@ router.get('/email-health', async (req: Request, res: Response) => {
       success: false,
       error: 'Internal server error',
     });
+  }
+});
+
+/**
+ * GET /api/admin/webhook-health
+ * Report Zoom webhook signature verification status and the most recent
+ * checks, so the rollout from audit mode to enforcement can be confirmed
+ * without reading deployment logs. Never returns the secret itself.
+ */
+router.get('/webhook-health', async (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, data: getWebhookAuthStatus() });
+  } catch (error: any) {
+    logger.error('Admin webhook health error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
   }
 });
 

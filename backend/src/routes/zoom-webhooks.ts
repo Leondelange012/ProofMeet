@@ -19,6 +19,32 @@ const router = Router();
 const ZOOM_WEBHOOK_SECRET = process.env.ZOOM_WEBHOOK_SECRET || '';
 
 /**
+ * Whether to REJECT events that fail signature verification.
+ *
+ * Defaults to false - audit mode - so verification can be rolled out without
+ * risking a configuration mismatch silently discarding every real event. In
+ * audit mode the result is logged but the event is still processed. Once the
+ * logs show signatures validating against live traffic, set
+ * ZOOM_WEBHOOK_ENFORCE_SIGNATURE=true to start rejecting.
+ */
+const ENFORCE_SIGNATURE = process.env.ZOOM_WEBHOOK_ENFORCE_SIGNATURE === 'true';
+
+/**
+ * Rolling record of the last few signature checks, so the rollout can be
+ * confirmed via /api/admin/webhook-health instead of trawling Railway logs.
+ * In-memory only: it resets on deploy, which is fine for a rollout check.
+ */
+const signatureAudit: Array<{ at: string; event: string; result: string }> = [];
+
+export function getWebhookAuthStatus() {
+  return {
+    secretConfigured: Boolean(ZOOM_WEBHOOK_SECRET),
+    enforcing: ENFORCE_SIGNATURE,
+    recentChecks: signatureAudit.slice(-10),
+  };
+}
+
+/**
  * Verify that a webhook POST genuinely came from Zoom.
  *
  * Zoom signs every event: x-zm-signature is
@@ -129,18 +155,47 @@ router.post('/zoom', async (req: Request, res: Response) => {
     // handshake above is deliberately exempt: Zoom sends it unsigned, and
     // answering it only echoes a token back.
     const auth = isAuthenticZoomWebhook(req);
+
     if (!auth.ok) {
-      logger.error(`🚫 Rejected unauthenticated Zoom webhook: ${auth.reason}`, {
-        eventType: event?.event,
-        meetingId: event?.payload?.object?.id,
-      });
-      return res.status(401).json({ error: 'Invalid signature' });
+      if (ENFORCE_SIGNATURE) {
+        logger.error(`🚫 Rejected unauthenticated Zoom webhook: ${auth.reason}`, {
+          eventType: event?.event,
+          meetingId: event?.payload?.object?.id,
+        });
+        return res.status(401).json({ error: 'Invalid signature' });
+      }
+
+      // Audit mode: surface the failure but keep processing, so a secret
+      // mismatch cannot silently discard real attendance data.
+      logger.error(
+        `⚠️  SIGNATURE CHECK FAILED (audit mode - event STILL PROCESSED): ${auth.reason}. ` +
+          'Set ZOOM_WEBHOOK_ENFORCE_SIGNATURE=true only once these stop appearing.',
+        { eventType: event?.event, meetingId: event?.payload?.object?.id }
+      );
+    } else if (!auth.reason) {
+      logger.info(
+        `🔐 Signature verified${ENFORCE_SIGNATURE ? '' : ' (audit mode - enforcement off)'}`
+      );
     }
+
+    const signatureResult = auth.ok
+      ? auth.reason
+        ? `skipped (${auth.reason})`
+        : 'valid'
+      : `INVALID (${auth.reason})`;
+
+    signatureAudit.push({
+      at: new Date().toISOString(),
+      event: event.event,
+      result: signatureResult,
+    });
+    if (signatureAudit.length > 20) signatureAudit.shift();
 
     logger.info(`📅 Zoom webhook event: ${event.event}`, {
       meetingId: event.payload?.object?.id,
       eventType: event.event,
-      verified: auth.reason ? `UNVERIFIED (${auth.reason})` : 'signature ok',
+      signature: signatureResult,
+      enforcing: ENFORCE_SIGNATURE,
     });
     
     // Handle different event types
