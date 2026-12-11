@@ -1,16 +1,17 @@
+import sgMail from '@sendgrid/mail';
 import { prisma } from '../index';
 import { logger } from '../utils/logger';
 
 /**
  * Email Service
- * 
+ *
  * Handles all email notifications including:
  * - Email verification
  * - Daily digests for Court Reps
  * - Attendance confirmations for Participants
- * 
- * TODO: Integrate with SendGrid or AWS SES
- * Currently logs emails for development
+ *
+ * Delivery is via SendGrid. Until 2026-12-10 this module only ever logged
+ * [EMAIL MOCK] lines - no email had ever actually been sent by ProofMeet.
  */
 
 interface EmailTemplate {
@@ -21,27 +22,80 @@ interface EmailTemplate {
 }
 
 /**
- * Send email (mock implementation)
- * TODO: Replace with SendGrid/AWS SES integration
+ * Sender address. Must be on a SendGrid-authenticated domain
+ * (proofmeet.net), because the domain publishes DMARC p=reject - mail from
+ * an unauthenticated address is refused outright, not spam-foldered.
+ *
+ * SENDGRID_FROM_EMAIL is accepted as an alias because older deployment docs
+ * used that name.
+ */
+function getFromAddress(): string | undefined {
+  return process.env.EMAIL_FROM || process.env.SENDGRID_FROM_EMAIL;
+}
+
+/** Whether real delivery is configured. Surfaced by /api/admin/email-health. */
+export function getEmailConfig(): {
+  configured: boolean;
+  from: string | null;
+  reason?: string;
+} {
+  const key = process.env.SENDGRID_API_KEY;
+  const from = getFromAddress();
+
+  if (!key) return { configured: false, from: from || null, reason: 'SENDGRID_API_KEY not set' };
+  if (!from) return { configured: false, from: null, reason: 'EMAIL_FROM not set' };
+  if (!key.startsWith('SG.')) {
+    return { configured: false, from, reason: 'SENDGRID_API_KEY does not look like a SendGrid key' };
+  }
+  return { configured: true, from };
+}
+
+let sendGridInitialised = false;
+
+/**
+ * Send an email via SendGrid.
+ *
+ * Falls back to logging when no API key is present, so local development and
+ * CI need no credentials. Note the fallback is keyed ONLY on the missing key -
+ * it used to also trigger on NODE_ENV === 'development', which made it
+ * impossible to test real delivery locally.
  */
 async function sendEmail(template: EmailTemplate): Promise<boolean> {
+  const { configured, from, reason } = getEmailConfig();
+
+  if (!configured) {
+    logger.info(`[EMAIL MOCK] To: ${template.to}`);
+    logger.info(`[EMAIL MOCK] Subject: ${template.subject}`);
+    logger.info(`[EMAIL MOCK] Preview: ${template.text.substring(0, 200)}...`);
+    logger.info(`[EMAIL MOCK] Not sent for real because: ${reason}`);
+    // Returning true keeps callers working in development. Real failures in a
+    // configured environment still return false below.
+    return true;
+  }
+
   try {
-    // Mock email sending for development
-    if (process.env.NODE_ENV === 'development' || !process.env.SENDGRID_API_KEY) {
-      logger.info(`[EMAIL MOCK] To: ${template.to}`);
-      logger.info(`[EMAIL MOCK] Subject: ${template.subject}`);
-      logger.info(`[EMAIL MOCK] Preview: ${template.text.substring(0, 200)}...`);
-      return true;
+    if (!sendGridInitialised) {
+      sgMail.setApiKey(process.env.SENDGRID_API_KEY as string);
+      sendGridInitialised = true;
     }
 
-    // TODO: Integrate with SendGrid
-    // const sgMail = require('@sendgrid/mail');
-    // sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-    // await sgMail.send(template);
+    await sgMail.send({
+      to: template.to,
+      from: from as string,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
+    });
 
+    logger.info(`📧 Email sent to ${template.to}: "${template.subject}"`);
     return true;
   } catch (error: any) {
-    logger.error('Email send error:', error);
+    // SendGrid puts the useful detail in response.body.errors; error.message
+    // alone is usually just "Bad Request".
+    const details = error?.response?.body?.errors
+      ? JSON.stringify(error.response.body.errors)
+      : error?.message;
+    logger.error(`❌ Email send failed to ${template.to}: ${details}`);
     return false;
   }
 }

@@ -33,6 +33,7 @@ import {
   VideoCall,
   KeyboardArrowDown,
   KeyboardArrowUp,
+  ContentCopy,
 } from '@mui/icons-material';
 import { useAuthStoreV2 } from '../hooks/useAuthStore-v2';
 import { useWebSocketConnection, useWebSocketEvents } from '../hooks/useWebSocket';
@@ -47,6 +48,25 @@ const CourtRepDashboardPage: React.FC = () => {
   const [error, setError] = useState('');
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [participants, setParticipants] = useState<any[]>([]);
+  const [inviteCopied, setInviteCopied] = useState(false);
+
+  // Built from the browser's own origin so it is correct in local dev,
+  // on Vercel, and on a custom domain without any config.
+  const inviteLink = user?.email
+    ? `${window.location.origin}/register/participant?rep=${encodeURIComponent(user.email)}`
+    : '';
+
+  const copyInviteLink = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 2000);
+    } catch {
+      // Clipboard API needs a secure context and can be blocked by policy.
+      // The field is readOnly and selects on focus, so the user can still
+      // copy by hand - just leave the button label unchanged.
+    }
+  };
 
   // WebSocket connection
   useWebSocketConnection();
@@ -363,6 +383,42 @@ const CourtRepDashboardPage: React.FC = () => {
         <Alert severity="error" sx={{ mb: 3 }}>
           {error}
         </Alert>
+      )}
+
+      {/* Invite link - how a Court Rep adds participants.
+          Participants cannot self-register without naming an existing Court
+          Rep, so this link is the onboarding path: share it and the field is
+          filled in for them. */}
+      {user?.email && (
+        <Card sx={{ mb: 3 }}>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>
+              Invite a Participant
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Share this link with someone you supervise. It opens registration
+              with your email already filled in.
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
+              <TextField
+                fullWidth
+                size="small"
+                value={inviteLink}
+                InputProps={{ readOnly: true }}
+                onFocus={(e) => e.target.select()}
+              />
+              <Button
+                variant="outlined"
+                size="medium"
+                startIcon={<ContentCopy />}
+                onClick={copyInviteLink}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                {inviteCopied ? 'Copied' : 'Copy'}
+              </Button>
+            </Box>
+          </CardContent>
+        </Card>
       )}
 
       {/* Test Meetings Management */}

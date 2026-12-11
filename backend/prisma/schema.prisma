@@ -49,6 +49,10 @@ enum DigestStatus {
   PENDING
   SENT
   FAILED
+  // Queued but deliberately never sent - e.g. digests that accumulated before
+  // email delivery was configured. Distinct from FAILED, which means a send
+  // was attempted and did not succeed.
+  SKIPPED
 }
 
 // ============================================

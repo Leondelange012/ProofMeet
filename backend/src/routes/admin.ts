@@ -3,7 +3,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../index';
 import { logger } from '../utils/logger';
-import { processPendingDigests } from '../services/emailService';
+import { processPendingDigests, getEmailConfig } from '../services/emailService';
 import { syncAllMeetings, testMeetingAPIs } from '../services/meetingSyncService';
 import { checkSyncHealth, getSyncStatistics, checkMeetingExists } from '../services/syncMonitoringService';
 import { zoomService } from '../services/zoomService';
@@ -357,6 +357,45 @@ router.get('/zoom-health', async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     logger.error('Admin zoom health check error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Internal server error',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/email-health
+ * Report whether email delivery is configured, and how many digests are
+ * waiting. Returns 503 when email cannot send, matching /sync-health and
+ * /zoom-health so one uptime monitor can watch all three.
+ *
+ * NEVER returns the API key - only whether it is present and plausible, plus
+ * the sender address, which is not a secret.
+ */
+router.get('/email-health', async (req: Request, res: Response) => {
+  try {
+    const config = getEmailConfig();
+
+    const [pendingDigests, oldestPending] = await Promise.all([
+      prisma.dailyDigestQueue.count({ where: { status: 'PENDING' } }),
+      prisma.dailyDigestQueue.findFirst({
+        where: { status: 'PENDING' },
+        orderBy: { digestDate: 'asc' },
+        select: { digestDate: true },
+      }),
+    ]);
+
+    res.status(config.configured ? 200 : 503).json({
+      success: config.configured,
+      data: {
+        ...config,
+        pendingDigests,
+        oldestPendingDigest: oldestPending?.digestDate || null,
+      },
+    });
+  } catch (error: any) {
+    logger.error('Admin email health check error:', error);
     res.status(500).json({
       success: false,
       error: 'Internal server error',

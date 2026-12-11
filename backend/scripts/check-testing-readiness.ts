@@ -177,6 +177,36 @@ async function checkZoomCredentials(): Promise<void> {
   }
 }
 
+async function checkEmailDelivery(): Promise<void> {
+  const name = 'Email delivery configured';
+  try {
+    const { data, status } = await axios.get(`${BASE_URL}/api/admin/email-health`, {
+      headers: adminHeaders,
+      timeout: TIMEOUT,
+      validateStatus: (s) => s === 200 || s === 503 || s === 404,
+    });
+
+    if (status === 404) {
+      record(name, 'WARN', 'endpoint not deployed yet');
+      return;
+    }
+
+    const r = data.data || {};
+    const backlog =
+      r.pendingDigests > 0
+        ? `, ${r.pendingDigests} digest(s) pending (oldest ${String(r.oldestPendingDigest).slice(0, 10)})`
+        : ', no digest backlog';
+
+    if (r.configured) {
+      record(name, 'PASS', `sending as ${r.from}${backlog}`);
+    } else {
+      record(name, 'FAIL', `${r.reason}${backlog}`);
+    }
+  } catch (err: any) {
+    record(name, 'FAIL', describeError(err));
+  }
+}
+
 async function checkWebhookReachable(): Promise<void> {
   const name = 'Zoom webhook endpoint reachable';
   try {
@@ -275,6 +305,7 @@ async function main(): Promise<void> {
   await checkMeetingVolume();
   await checkUpstreamFeed();
   await checkZoomCredentials();
+  await checkEmailDelivery();
   await checkWebhookReachable();
   await checkMeetingSearch();
   await checkFrontendServing();

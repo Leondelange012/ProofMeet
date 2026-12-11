@@ -125,9 +125,16 @@ export const authServiceV2 = {
       const response = await api.post('/auth/register/participant', data);
       return response.data;
     } catch (error: any) {
+      // Include the backend's `details.message` when present. Registration
+      // failures here are usually a mistyped Court Rep email, and the backend
+      // explains exactly that - dropping it left the user with a bare
+      // "Court Representative not found" and no idea what to do next.
+      const body = error.response?.data;
+      const detail = body?.details?.message;
+      const base = body?.error || 'Registration failed';
       return {
         success: false,
-        error: error.response?.data?.error || 'Registration failed',
+        error: detail ? `${base}. ${detail}` : base,
       };
     }
   },

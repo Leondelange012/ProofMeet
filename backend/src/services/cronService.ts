@@ -7,6 +7,7 @@
 import cron from 'node-cron';
 import { syncAllMeetings } from './meetingSyncService';
 import { checkSyncHealth } from './syncMonitoringService';
+import { processPendingDigests, getEmailConfig } from './emailService';
 import { logger } from '../utils/logger';
 
 /**
@@ -66,6 +67,38 @@ export function scheduleDailyMeetingSync(): void {
 }
 
 /**
+ * Schedule the Court Rep daily digest at 03:00, after the 02:00 meeting sync.
+ *
+ * Added 2026-12-10. processPendingDigests() has existed since the start but
+ * nothing ever called it on a schedule, so the queue simply accumulated - 14
+ * digests sat PENDING from 2025-12-29 onwards, none ever attempted.
+ */
+export function scheduleDailyDigests(): void {
+  cron.schedule('0 3 * * *', async () => {
+    const { configured, reason } = getEmailConfig();
+    if (!configured) {
+      // Don't silently churn the queue into FAILED when the real problem is
+      // configuration - leave rows PENDING so they send once email works.
+      logger.warn(`⏭️  Skipping daily digest run - email not configured: ${reason}`);
+      return;
+    }
+
+    logger.info('⏰ Daily Court Rep digest run starting...');
+    try {
+      const { sent, failed } = await processPendingDigests();
+      logger.info(`✅ Daily digest run complete: ${sent} sent, ${failed} failed`);
+      if (failed > 0) {
+        logger.error(`🚨 ${failed} digest(s) failed to send - check SendGrid activity`);
+      }
+    } catch (error: any) {
+      logger.error('❌ Daily digest run threw:', { error: error.message, stack: error.stack });
+    }
+  });
+
+  logger.info('✅ Court Rep daily digest scheduled for 03:00 (cron: 0 3 * * *)');
+}
+
+/**
  * Run meeting sync on server startup (optional)
  */
 export async function runInitialMeetingSync(): Promise<void> {
@@ -113,6 +146,9 @@ export function initializeCronJobs(runInitialSync: boolean = false): void {
   
   // Schedule daily meeting sync
   scheduleDailyMeetingSync();
+
+  // Schedule the Court Rep daily digest (runs after the sync)
+  scheduleDailyDigests();
   
   // Optionally run initial sync
   if (runInitialSync) {

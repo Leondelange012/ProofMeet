@@ -13,16 +13,25 @@ import {
   IconButton,
   InputAdornment,
 } from '@mui/material';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Person, Visibility, VisibilityOff } from '@mui/icons-material';
 import { authServiceV2, ParticipantRegisterRequest } from '../services/authService-v2';
 
 const RegisterParticipantPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // Invite link: /register/participant?rep=officer@court.gov
+  //
+  // A participant cannot register without naming an already-registered Court
+  // Rep, so without this they hit a 404 with no way forward. The Court Rep
+  // shares a link carrying their own address, which mirrors how this works in
+  // practice - an officer invites their own caseload.
+  const invitedRepEmail = searchParams.get('rep')?.trim() || '';
 
   const [formData, setFormData] = useState<ParticipantRegisterRequest>({
     email: '',
@@ -30,7 +39,7 @@ const RegisterParticipantPage: React.FC = () => {
     firstName: '',
     lastName: '',
     caseNumber: '',
-    courtRepEmail: '',
+    courtRepEmail: invitedRepEmail,
     phoneNumber: '',
   });
 
@@ -65,7 +74,11 @@ const RegisterParticipantPage: React.FC = () => {
     const result = await authServiceV2.registerParticipant(formData);
 
     if (result.success) {
-      setSuccess('Registration successful! Please check your email to verify your account.');
+      // Deliberately does NOT say "check your email": email verification is
+      // disabled (accounts are auto-verified) and no verification email is
+      // ever sent. Telling testers to wait for one sends them looking for
+      // mail that will never arrive.
+      setSuccess('Registration successful! You can sign in now.');
       setTimeout(() => {
         navigate('/login');
       }, 3000);
@@ -193,6 +206,9 @@ const RegisterParticipantPage: React.FC = () => {
                 helperText="Your court-assigned case number"
               />
 
+              {/* When arriving via an invite link the Court Rep is already
+                  known, so lock the field rather than inviting a typo that
+                  produces a confusing "not found" error. */}
               <TextField
                 fullWidth
                 label="Court Representative Email"
@@ -202,7 +218,12 @@ const RegisterParticipantPage: React.FC = () => {
                 onChange={handleChange}
                 required
                 margin="normal"
-                helperText="Email address of your assigned probation officer or court representative"
+                disabled={Boolean(invitedRepEmail)}
+                helperText={
+                  invitedRepEmail
+                    ? 'Taken from your invitation link'
+                    : 'Email address of your assigned probation officer or court representative'
+                }
               />
 
               <Button
