@@ -1,8 +1,11 @@
 ProofMeet Field Testing Guide
 For Participants, Court Representatives, and Meeting Hosts
 
-Last Updated: February 10, 2026
-Version: 3.0.0
+Last Updated: December 14, 2026
+Version: 3.1.0
+
+New here? Start with TESTER_QUICKSTART.md instead - it is one page and gets
+you from zero to a court card. This guide is the detailed reference.
 
 ---
 
@@ -23,13 +26,25 @@ GETTING STARTED
 Before You Begin:
 
 1. Create your account
-   - Visit the ProofMeet website
-   - Choose your role: Participant, Court Representative, or Host
-   - Complete registration with your email and password
-   - Verify your email if required
+
+   PARTICIPANTS: use the invitation link your Court Representative sends you.
+   It looks like:
+
+     https://proof-meet-frontend.vercel.app/register/participant?rep=their@email
+
+   Their email is filled in for you. Without that link you cannot register,
+   because every participant must be attached to a Court Representative.
+
+   COURT REPRESENTATIVES: register directly at /register/court-rep, then
+   share the invitation link shown on your dashboard under "Invite a
+   Participant".
+
+   You will NOT receive a verification email, and you do not need one.
+   Accounts work immediately. Ignore any on-screen text suggesting otherwise.
 
 2. Login to your account
    - Use your email and password
+   - There is no password reset yet. If you are locked out, contact us.
    - You should see your dashboard
 
 3. Check your dashboard
@@ -205,6 +220,27 @@ TEST 2: REAL RECOVERY MEETINGS
 This test uses actual AA and NA recovery meetings happening online. Only test this when you want to attend a real meeting.
 
 Note: SMART Recovery meetings are not yet available in the directory. If you filter for them you will find nothing - this is expected, not a bug.
+
+IMPORTANT - HOW THESE MEETINGS ARE VERIFIED
+
+External meetings are NOT verified the same way as test meetings created by
+your Court Representative, and your court card says so explicitly.
+
+  Test meetings created by a Court Representative
+    Hosted on ProofMeet's own Zoom account, so Zoom reports your join and
+    leave times directly to ProofMeet. The court card reads
+    "Zoom-verified (join and leave times confirmed by Zoom)".
+
+  External AA and NA meetings
+    Hosted by other organisations. Zoom does not report anything to
+    ProofMeet about them, because ProofMeet is not the host. Attendance is
+    recorded from your activity in the ProofMeet tab - which is why you must
+    click Join in ProofMeet and leave the tab open. The court card reads
+    "Self-reported, with activity monitoring".
+
+That distinction is deliberate and it appears on the court card so nobody,
+including a court, mistakes one for the other. If you see a court card for an
+external meeting claiming Zoom verification, that is a bug worth reporting.
 
 FOR PARTICIPANTS: Finding and Joining Real Meetings
 
@@ -398,7 +434,18 @@ Performance Issues:
 
 HOW TO REPORT ISSUES
 
-When you find a problem, please provide:
+EASIEST WAY: use the "Report a problem" button in the bottom-right corner of
+any page while signed in.
+
+It automatically attaches which page you were on, your account, your role,
+the exact time, and your browser - so you only need to describe what went
+wrong. If the email button does not work on your device, use the copy option
+and paste it into an email yourself.
+
+Please report anything that looks wrong, even if you are unsure. Confusing
+counts as a bug.
+
+If you prefer to write it up manually, please provide:
 
 1. Your Role
    - Participant, Court Rep, or Host
