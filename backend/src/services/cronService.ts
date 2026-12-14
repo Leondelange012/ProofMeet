@@ -8,6 +8,7 @@ import cron from 'node-cron';
 import { syncAllMeetings } from './meetingSyncService';
 import { checkSyncHealth } from './syncMonitoringService';
 import { processPendingDigests, getEmailConfig } from './emailService';
+import { applySnapshotRetention } from './webcamVerification';
 import { logger } from '../utils/logger';
 
 /**
@@ -99,6 +100,36 @@ export function scheduleDailyDigests(): void {
 }
 
 /**
+ * Schedule webcam snapshot retention at 04:00, after sync (02:00) and
+ * digests (03:00).
+ *
+ * The privacy notice shown to participants promises automatic deletion. Until
+ * 2026-12-14 cleanupOldSnapshots() was a stub that deleted nothing and was
+ * never called, so that promise was unkept. A retention commitment that does
+ * not run is worse than none - it is a claim made to people under court
+ * compulsion about their own photographs.
+ */
+export function scheduleSnapshotRetention(): void {
+  cron.schedule('0 4 * * *', async () => {
+    logger.info('⏰ Webcam snapshot retention run starting...');
+    try {
+      const result = await applySnapshotRetention();
+      logger.info(
+        `✅ Retention complete: ${result.purged} purged, ` +
+          `${result.skippedFlagged} retained as flagged/disputed, ${result.errors} errors`
+      );
+      if (result.errors > 0) {
+        logger.error(`🚨 ${result.errors} snapshot(s) failed to delete - check object storage`);
+      }
+    } catch (error: any) {
+      logger.error('❌ Snapshot retention threw:', { error: error.message, stack: error.stack });
+    }
+  });
+
+  logger.info('✅ Webcam snapshot retention scheduled for 04:00 (cron: 0 4 * * *)');
+}
+
+/**
  * Run meeting sync on server startup (optional)
  */
 export async function runInitialMeetingSync(): Promise<void> {
@@ -149,6 +180,9 @@ export function initializeCronJobs(runInitialSync: boolean = false): void {
 
   // Schedule the Court Rep daily digest (runs after the sync)
   scheduleDailyDigests();
+
+  // Schedule webcam snapshot retention (runs after the digests)
+  scheduleSnapshotRetention();
   
   // Optionally run initial sync
   if (runInitialSync) {

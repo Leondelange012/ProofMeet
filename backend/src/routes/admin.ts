@@ -8,6 +8,8 @@ import { syncAllMeetings, testMeetingAPIs } from '../services/meetingSyncService
 import { checkSyncHealth, getSyncStatistics, checkMeetingExists } from '../services/syncMonitoringService';
 import { zoomService } from '../services/zoomService';
 import { getWebhookAuthStatus } from './zoom-webhooks';
+import { getObjectStorageStatus } from '../services/objectStorage';
+import { RETENTION_DAYS } from '../services/webcamVerification';
 
 const router = Router();
 
@@ -415,6 +417,50 @@ router.get('/webhook-health', async (_req: Request, res: Response) => {
     res.json({ success: true, data: getWebhookAuthStatus() });
   } catch (error: any) {
     logger.error('Admin webhook health error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
+
+/**
+ * GET /api/admin/storage-health
+ * Report where webcam snapshots are being stored and how many images are
+ * currently retained. Inline storage is flagged as a WARNING rather than an
+ * error: it works, but it puts images in Postgres backups and does not scale.
+ */
+router.get('/storage-health', async (_req: Request, res: Response) => {
+  try {
+    const storage = getObjectStorageStatus();
+
+    const [total, inline, purged, pendingRetention] = await Promise.all([
+      prisma.webcamSnapshot.count(),
+      prisma.webcamSnapshot.count({ where: { photoStorage: 'INLINE', photoDeletedAt: null } }),
+      prisma.webcamSnapshot.count({ where: { photoDeletedAt: { not: null } } }),
+      prisma.webcamSnapshot.count({
+        where: {
+          photoDeletedAt: null,
+          capturedAt: { lt: new Date(Date.now() - RETENTION_DAYS.PASSED * 24 * 60 * 60 * 1000) },
+        },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        ...storage,
+        snapshots: {
+          total,
+          imagesHeldInline: inline,
+          imagesPurged: purged,
+          eligibleForRetentionRun: pendingRetention,
+        },
+        retentionDays: RETENTION_DAYS,
+        warning: storage.configured
+          ? undefined
+          : 'Snapshots are being stored inline in Postgres. Configure R2 before real use.',
+      },
+    });
+  } catch (error: any) {
+    logger.error('Admin storage health error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 });

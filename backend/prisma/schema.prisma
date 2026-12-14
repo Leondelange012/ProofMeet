@@ -381,9 +381,19 @@ model WebcamSnapshot {
   attendanceRecordId  String           @map("attendance_record_id")
   participantId       String           @map("participant_id")
   
-  // Photo storage
-  photoUrl            String           @map("photo_url") @db.Text // S3 or base64
+  // Photo storage.
+  // photoUrl holds an object-storage key when photoStorage is 'R2', or an
+  // inline base64 data URI when it is 'INLINE' (fallback when object storage
+  // is unconfigured). photoHash outlives the image deliberately: once the
+  // image is purged under the retention policy the hash remains, so the
+  // integrity claim on the court card survives deletion.
+  photoUrl            String           @map("photo_url") @db.Text
   photoHash           String           @map("photo_hash") // SHA-256 for integrity
+  photoStorage        String           @default("INLINE") @map("photo_storage") // INLINE | R2
+  // Set when the image has been deleted under retention. Distinguishes
+  // "captured, then purged on schedule" from "never captured" - a distinction
+  // that matters evidentially.
+  photoDeletedAt      DateTime?        @map("photo_deleted_at")
   
   // Timing
   capturedAt          DateTime         @map("captured_at")

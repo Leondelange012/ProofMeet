@@ -30,6 +30,7 @@ import {
   ActivityEvent,
 } from '../services/activityTrackingService';
 import { hashImageData } from '../services/webcamVerification';
+import { storeSnapshotImage } from '../services/objectStorage';
 
 const router = Router();
 
@@ -1249,18 +1250,43 @@ router.post(
         Math.floor((Date.now() - attendance.joinTime.getTime()) / 60000)
       );
 
+      // Hash the image as submitted, before any storage decision, so the
+      // integrity claim is over what the participant's camera produced.
+      const photoHash = hashImageData(photoData);
+
+      // Create first to obtain an id for the storage key, then move the image
+      // out of Postgres if object storage is configured.
       const snapshot = await prisma.webcamSnapshot.create({
         data: {
           attendanceRecordId: attendanceId,
           participantId,
-          photoUrl: photoData,
-          photoHash: hashImageData(photoData),
+          photoUrl: '',
+          photoHash,
           capturedAt: new Date(),
           minuteIntoMeeting,
           faceDetected: Boolean(faceDetected),
           metadata: { ...(metadata || {}), position },
         },
-        select: { id: true, photoHash: true, capturedAt: true, minuteIntoMeeting: true, faceDetected: true },
+        select: { id: true },
+      });
+
+      const { photoUrl, backend } = await storeSnapshotImage(
+        attendanceId,
+        snapshot.id,
+        photoData
+      );
+
+      const stored = await prisma.webcamSnapshot.update({
+        where: { id: snapshot.id },
+        data: { photoUrl, photoStorage: backend },
+        select: {
+          id: true,
+          photoHash: true,
+          capturedAt: true,
+          minuteIntoMeeting: true,
+          faceDetected: true,
+          photoStorage: true,
+        },
       });
 
       // Keep the denormalised counter on the attendance record in step.
@@ -1269,8 +1295,10 @@ router.post(
         data: { webcamSnapshotCount: { increment: 1 } },
       });
 
-      logger.info(`Webcam snapshot stored (${position}) for attendance ${attendanceId}`);
-      res.status(201).json({ success: true, data: snapshot });
+      logger.info(
+        `Webcam snapshot stored (${position}, ${backend}) for attendance ${attendanceId}`
+      );
+      res.status(201).json({ success: true, data: stored });
     } catch (error: any) {
       logger.error('Webcam snapshot error:', error);
       res.status(500).json({ success: false, error: 'Internal server error' });

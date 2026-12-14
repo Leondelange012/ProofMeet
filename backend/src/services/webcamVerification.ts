@@ -10,7 +10,9 @@
  */
 
 import crypto from 'crypto';
+import { prisma } from '../index';
 import { logger } from '../utils/logger';
+import { deleteSnapshotImage } from './objectStorage';
 
 export interface WebcamSnapshot {
   id: string;
@@ -185,14 +187,110 @@ export function validateSnapshotTiming(
  * Privacy-compliant cleanup (delete old snapshots)
  */
 export async function cleanupOldSnapshots(daysOld: number = 30): Promise<number> {
-  const cutoffDate = new Date();
-  cutoffDate.setDate(cutoffDate.getDate() - daysOld);
+  const result = await applySnapshotRetention({ passedDays: daysOld });
+  return result.purged;
+}
 
-  logger.info(`Cleaning up webcam snapshots older than ${daysOld} days`);
+/**
+ * Retention tiers.
+ *
+ * Images are purged on a schedule that reflects how likely a record is to be
+ * challenged, rather than one flat window:
+ *
+ *   PASSED, undisputed  - 30 days. These are essentially never questioned.
+ *   FAILED              - 90 days. These are exactly the ones argued about.
+ *   Flagged / invalid   - never purged automatically. Deleting contested
+ *                         evidence is the worst possible outcome.
+ *
+ * The SHA-256 hash is deliberately retained in every case. It is 64 bytes and
+ * it preserves the integrity claim on the court card after the image is gone,
+ * so purging weakens nothing that was already asserted.
+ */
+export const RETENTION_DAYS = {
+  PASSED: 30,
+  FAILED: 90,
+} as const;
 
-  // In production, this would delete from database
-  // For now, just return count that would be deleted
-  return 0;
+export async function applySnapshotRetention(
+  opts: { passedDays?: number; failedDays?: number; dryRun?: boolean } = {}
+): Promise<{ purged: number; skippedFlagged: number; errors: number; dryRun: boolean }> {
+  const passedDays = opts.passedDays ?? RETENTION_DAYS.PASSED;
+  const failedDays = opts.failedDays ?? RETENTION_DAYS.FAILED;
+  const dryRun = Boolean(opts.dryRun);
+
+  const passedCutoff = new Date(Date.now() - passedDays * 24 * 60 * 60 * 1000);
+  const failedCutoff = new Date(Date.now() - failedDays * 24 * 60 * 60 * 1000);
+
+  logger.info(
+    `🧹 Snapshot retention${dryRun ? ' (DRY RUN)' : ''}: ` +
+      `passed>${passedDays}d, failed>${failedDays}d, flagged never`
+  );
+
+  // Only consider images that still exist.
+  const candidates = await prisma.webcamSnapshot.findMany({
+    where: { photoDeletedAt: null, capturedAt: { lt: passedCutoff } },
+    select: {
+      id: true,
+      photoUrl: true,
+      photoStorage: true,
+      capturedAt: true,
+      attendanceRecord: {
+        select: {
+          id: true,
+          isValid: true,
+          flags: true,
+          courtCard: { select: { validationStatus: true } },
+        },
+      },
+    },
+  });
+
+  let purged = 0;
+  let skippedFlagged = 0;
+  let errors = 0;
+
+  for (const snap of candidates) {
+    const rec = snap.attendanceRecord;
+    const flags = Array.isArray(rec?.flags) ? rec.flags : [];
+    const status = rec?.courtCard?.validationStatus;
+
+    // Never purge contested evidence.
+    if (rec && (rec.isValid === false || flags.length > 0)) {
+      skippedFlagged++;
+      continue;
+    }
+
+    // FAILED records get the longer window.
+    if (status === 'FAILED' && snap.capturedAt >= failedCutoff) continue;
+
+    if (dryRun) {
+      purged++;
+      continue;
+    }
+
+    const backend = snap.photoStorage === 'R2' ? 'R2' : 'INLINE';
+    const ok = await deleteSnapshotImage(snap.photoUrl, backend);
+    if (!ok) {
+      errors++;
+      continue;
+    }
+
+    // Clear the stored image but keep the hash and the row, so the record can
+    // still say an image existed, when it was taken, and that it was removed
+    // under policy rather than never captured.
+    await prisma.webcamSnapshot.update({
+      where: { id: snap.id },
+      data: { photoUrl: '', photoDeletedAt: new Date() },
+    });
+    purged++;
+  }
+
+  logger.info(
+    `🧹 Snapshot retention complete${dryRun ? ' (DRY RUN)' : ''}: ` +
+      `${purged} purged, ${skippedFlagged} retained (flagged/disputed), ${errors} errors`
+  );
+
+  return { purged, skippedFlagged, errors, dryRun };
 }
 
 /**
