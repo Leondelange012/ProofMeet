@@ -30,7 +30,7 @@ import {
 import { BugReport, ContentCopy, Email } from '@mui/icons-material';
 import { useAuthStoreV2 } from '@/hooks/useAuthStore-v2';
 
-const SUPPORT_EMAIL = 'leondelange001@gmail.com';
+const SUPPORT_EMAIL = 'proofmeet.ops@gmail.com';
 
 const ReportProblemButton: React.FC = () => {
   const { user } = useAuthStoreV2();

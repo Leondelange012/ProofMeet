@@ -150,6 +150,6 @@ Being upfront so you don't waste time reporting these:
 
 QUESTIONS
 
-Email: leondelange001@gmail.com
+Email: proofmeet.ops@gmail.com
 
 For more detail on any of the above, see FIELD_USER_GUIDE.md
