@@ -21,6 +21,48 @@ Production is already healthy (sync `HEALTHY`, 1,854 meetings, last run 23h befo
 
 ---
 
+## Status as of 2026-12-15
+
+**The system is ready for testers.** `npm run readiness` reports 9/9 passing.
+
+| Phase | State |
+|---|---|
+| 0 — Unblock local work | Complete |
+| 1 — Diagnose | Complete. Nine checks, all passing. |
+| 2 — Correctness fixes | Complete, plus six further defects found during live testing |
+| 3 — Journey walk | Complete. Webhooks confirmed working after the Zoom Pro upgrade; camera events confirmed **not** to exist. |
+| 4 — Tester enablement | Complete |
+| 5 — Relaunch materials | Quickstart, PDF and guide corrections done. **Uptime monitor outstanding.** |
+
+### Shipped beyond the original plan
+
+Work that emerged from the live sessions and was not in the 2026-12-08 scope:
+
+- **Email delivery end to end** — SendGrid transport, `proofmeet.net` domain authentication, Cloudflare Email Routing, digest cron, and retirement of the 14-digest backlog. No email had ever been sent before 2026-12-10.
+- **Zoom webhook signature verification**, shipped in audit mode so a secret mismatch could not silently discard real events.
+- **Bookend webcam verification** — consent-gated capture, image storage, SHA-256 integrity hashes.
+- **Object storage and tiered retention** — an R2 adapter with inline fallback, replacing a cleanup stub that deleted nothing while the privacy notice promised automatic deletion.
+- **Topic and reflection capture**, addressing the "radio on" problem raised by the law-enforcement contact.
+
+### Known gaps carried into the tester round
+
+Documented in `TESTER_QUICKSTART.md` so testers do not report them as bugs:
+
+- No password reset (Step 12b) — **this will bite; both founders were locked out during testing**
+- Webhook identity matching by Zoom email (Step 12d) — can credit the wrong account
+- Unmatched webhook events discarded silently (Step 12c)
+- No participant confirmation emails
+- SMART Recovery unavailable
+- Compliance page removed (Step 12a)
+
+### The open product question
+
+Continuous video verification remains unsolved. Zoom emits no camera events on any plan, and bookend capture evidences only the start and end of a meeting. See `2026-12-11-video-attendance-capture-scoping.md`.
+
+The cheap next step is still unrun: establish whether a browser can capture camera frames while Zoom holds the camera. That single test decides whether continuous capture is a day's work or needs the Meeting SDK with its per-participant OAuth friction.
+
+---
+
 ## Phase 0 — Unblock local work (Do Now)
 
 ### Step 1 — Hydrate the OneDrive working copy
