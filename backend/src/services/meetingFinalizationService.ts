@@ -262,11 +262,25 @@ export async function finalizePendingMeetings(): Promise<void> {
         logger.info(`   Meeting End: ${meetingEndTime.toISOString()}`);
         logger.info(`   Current Time: ${now.toISOString()}`);
 
-        // Check if meeting window has ended
+        // Check if the meeting is over for this participant.
+        //
+        // A recorded leave time settles it: the record is COMPLETED and the
+        // participant has gone, so there is nothing further to wait for.
+        //
+        // Previously this waited for joinTime + the full scheduled duration
+        // regardless, which meant someone attending a 60-minute meeting
+        // waited an hour from joining for their court card - and longer still
+        // if they joined late, since the window was measured from their join
+        // rather than the meeting's start. Testers reported not seeing a card
+        // after the call ended, which is exactly this.
+        //
+        // The duration window is kept as a fallback for records that somehow
+        // reach here without a leave time.
         const timeUntilEnd = meetingEndTime.getTime() - now.getTime();
-        const hasEnded = now > meetingEndTime;
-        
-        logger.info(`   Time Until End: ${Math.floor(timeUntilEnd / 1000 / 60)} minutes`);
+        const hasEnded = Boolean(record.leaveTime) || now > meetingEndTime;
+
+        logger.info(`   Leave Time Recorded: ${record.leaveTime ? 'yes' : 'no'}`);
+        logger.info(`   Time Until Scheduled End: ${Math.floor(timeUntilEnd / 1000 / 60)} minutes`);
         logger.info(`   Has Ended: ${hasEnded}`);
 
         if (!hasEnded) {
