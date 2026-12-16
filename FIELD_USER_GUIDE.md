@@ -153,10 +153,28 @@ What to report:
 
 Step 4: Stay for the Duration
 
-13. Keep your camera on during the meeting
-14. Stay active (don't minimize or leave the meeting window for long periods)
-15. Attend for the full duration if possible (at least 80% of meeting time for passing attendance)
-16. Leave when the meeting ends or when you need to
+13. KEEP THE PROOFMEET TAB OPEN in the background for the whole meeting.
+    Do not close it.
+
+    For meetings run by other organisations, that tab is how your attendance
+    is recorded - Zoom does not report anything to ProofMeet about meetings
+    we do not host. Closing the tab can leave your attendance incomplete
+    even if you sat through the entire meeting.
+
+    You can minimise it or switch to Zoom. Just leave it open.
+
+14. Keep your camera on during the meeting
+15. Stay active (don't minimize or leave the meeting window for long periods)
+16. Attend for the full duration if possible (at least 80% of meeting time for passing attendance)
+17. Leave when the meeting ends or when you need to
+
+If the host never starts the meeting:
+
+  Use "Host never started - cancel this meeting" on the meeting page, or the
+  banner on your dashboard. Cancelling records no attendance and does not
+  count against you. You cannot join another meeting while one is still
+  open, so cancel rather than leaving it hanging. It also clears itself
+  automatically after 15 minutes with no activity.
 
 What to report:
 - Nothing needed here unless you have technical issues

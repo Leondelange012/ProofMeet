@@ -57,13 +57,36 @@ After clicking Join you should see confirmation that tracking has started.
 
 STEP 4 - ATTEND THE MEETING
 
-Attend normally. A few things worth knowing:
+MOST IMPORTANT: keep the ProofMeet tab open in the background for the whole
+meeting. Do not close it.
 
-  - Leave the ProofMeet tab open in the background. It records activity.
+For AA and NA meetings run by other organisations, that tab is how your
+attendance is recorded. Zoom does not report anything to us about meetings
+we do not host. If you close the tab, your attendance may be recorded as
+incomplete even though you sat through the whole thing.
+
+You can minimise the window or switch to Zoom - just leave the tab open.
+
+Other things worth knowing:
+
   - You need to attend at least 80% of the scheduled meeting length to pass.
     Leaving early will show as non-compliant.
   - You may be offered an optional photo verification. See "Photo
     verification" below.
+
+
+IF THE HOST NEVER STARTS THE MEETING
+
+This happens. You can cancel and free yourself up to join something else:
+
+  - On the meeting page: "Host never started - cancel this meeting"
+  - On your dashboard: a banner appears whenever you are marked as in a
+    meeting, with a cancel button
+  - Or just walk away - it clears itself after 15 minutes with no activity
+
+Cancelling records no attendance and does not count against you. You cannot
+join another meeting while one is still open, so cancel rather than leaving
+it hanging.
 
 
 ---
