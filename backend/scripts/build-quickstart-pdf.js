@@ -1,5 +1,5 @@
 /**
- * Build TESTER_QUICKSTART.pdf from TESTER_QUICKSTART.md
+ * Build a tester-facing PDF from its markdown source.
  *
  * A generator rather than a one-off export: the quickstart will change as
  * known gaps get fixed, and a PDF that silently drifts from the markdown is
@@ -8,7 +8,7 @@
  * Renders via headless Chrome, which is already on this machine, so no new
  * dependency is introduced for a document build.
  *
- * Usage:  node scripts/build-quickstart-pdf.js
+ * Usage:  node scripts/build-quickstart-pdf.js [TESTER_QUICKSTART|SOLO_TEST_GUIDE]
  */
 
 const fs = require('fs');
@@ -17,8 +17,16 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const SRC = path.join(ROOT, 'TESTER_QUICKSTART.md');
-const OUT = path.join(ROOT, 'TESTER_QUICKSTART.pdf');
+// Which document to build. Defaults to the tester quickstart.
+const DOC = process.argv[2] || 'TESTER_QUICKSTART';
+const SRC = path.join(ROOT, DOC + '.md');
+const OUT = path.join(ROOT, DOC + '.pdf');
+
+const TITLES = {
+  TESTER_QUICKSTART: ['ProofMeet &mdash; Tester Quickstart', 'From sign-up to a downloadable court card in about 20 minutes.'],
+  SOLO_TEST_GUIDE:   ['ProofMeet &mdash; Solo Test Guide', 'Create a meeting, attend it, and get a court card &mdash; on your own.'],
+};
+const [DOC_TITLE, DOC_SUB] = TITLES[DOC] || ['ProofMeet', ''];
 
 const CHROME_CANDIDATES = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -114,7 +122,7 @@ const md = fs.readFileSync(SRC, 'utf8');
 const body = toHtml(md);
 
 const html = `<!doctype html>
-<html><head><meta charset="utf-8"><title>ProofMeet Tester Quickstart</title>
+<html><head><meta charset="utf-8"><title>${DOC_TITLE.replace(/&mdash;/g, '-')}</title>
 <style>
   @page { size: A4; margin: 18mm 16mm; }
   * { box-sizing: border-box; }
@@ -149,14 +157,14 @@ const html = `<!doctype html>
 </style></head>
 <body>
   <div class="cover">
-    <h1>ProofMeet &mdash; Tester Quickstart</h1>
-    <p class="sub">From sign-up to a downloadable court card in about 20 minutes.</p>
+    <h1>${DOC_TITLE}</h1>
+    <p class="sub">${DOC_SUB}</p>
     <p class="site"><a href="https://proof-meet-frontend.vercel.app">proof-meet-frontend.vercel.app</a></p>
   </div>
   ${body}
 </body></html>`;
 
-const tmpHtml = path.join(os.tmpdir(), `proofmeet-quickstart-${Date.now()}.html`);
+const tmpHtml = path.join(os.tmpdir(), `proofmeet-${DOC}-${Date.now()}.html`);
 fs.writeFileSync(tmpHtml, html, 'utf8');
 
 const chrome = findChrome();
