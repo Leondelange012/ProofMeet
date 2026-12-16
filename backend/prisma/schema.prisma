@@ -30,6 +30,11 @@ enum AttendanceStatus {
   IN_PROGRESS
   COMPLETED
   FLAGGED
+  // Joined but never actually attended - typically the host never started the
+  // meeting. Distinct from COMPLETED, which asserts attendance happened, and
+  // from FLAGGED, which implies something suspicious. Cancelled records
+  // generate no court card and do not count against the participant.
+  CANCELLED
 }
 
 enum ComplianceStatus {

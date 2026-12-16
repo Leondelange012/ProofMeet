@@ -71,6 +71,14 @@ const MeetingPage: React.FC = () => {
   const [meetingsByProgram, setMeetingsByProgram] = useState<{ [program: string]: any[] }>({});
   const [loading, setLoading] = useState(true);
   const [joiningMeeting, setJoiningMeeting] = useState<string | null>(null);
+  // Set when a join is refused because the participant is already in a
+  // meeting. Holds the join they wanted, so it can be retried after cancelling.
+  const [blockedBy, setBlockedBy] = useState<{
+    attendanceId: string;
+    meetingName: string;
+    pendingJoin?: { meetingId: string; meetingName: string; zoomUrl: string };
+  } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState('');
   
   // Search/Filter State
@@ -379,11 +387,50 @@ const MeetingPage: React.FC = () => {
         setError(errorMsg);
       }
     } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message || 'Failed to join meeting';
+      const body = err.response?.data;
       console.error('Join meeting error:', err);
-      setError(errorMsg);
+
+      // Already in another meeting: offer the way out rather than a dead end.
+      // Previously this was a bare "Already attending this meeting", which
+      // left the participant stuck until the record aged out - up to an hour.
+      if (body?.details?.attendanceId) {
+        setBlockedBy({
+          attendanceId: body.details.attendanceId,
+          meetingName: body.details.meetingName || 'another meeting',
+          pendingJoin: { meetingId, meetingName, zoomUrl },
+        });
+        setError('');
+      } else {
+        setError(body?.error || err.message || 'Failed to join meeting');
+      }
     } finally {
       setJoiningMeeting(null);
+    }
+  };
+
+  /**
+   * Cancel the meeting currently blocking a join, then retry the join the
+   * participant actually wanted.
+   */
+  const cancelBlockingMeeting = async () => {
+    if (!blockedBy) return;
+    const { attendanceId, pendingJoin } = blockedBy;
+    try {
+      setCancelling(true);
+      await axios.post(
+        `${API_BASE_URL}/participant/attendance/${attendanceId}/cancel`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setBlockedBy(null);
+      if (pendingJoin) {
+        await handleJoinMeeting(pendingJoin.meetingId, pendingJoin.meetingName, pendingJoin.zoomUrl);
+      }
+    } catch (e: any) {
+      setError(e.response?.data?.error || 'Could not cancel the previous meeting');
+      setBlockedBy(null);
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -786,6 +833,31 @@ const MeetingPage: React.FC = () => {
           <Button onClick={handleQrScannerClose}>Cancel</Button>
           <Button variant="contained" onClick={handleQrScannerClose}>
             Check In
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Shown when a join is refused because the participant is already in a
+          meeting - usually one whose host never started. Offers to cancel and
+          continue, rather than leaving them stuck. */}
+      <Dialog open={Boolean(blockedBy)} onClose={() => setBlockedBy(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>You're already in a meeting</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ mb: 1.5 }}>
+            ProofMeet still has you in <strong>{blockedBy?.meetingName}</strong>.
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            If that meeting never started, or you've already left it, cancel it
+            and we'll take you straight into the one you picked. Cancelling
+            records no attendance and doesn't count against you.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setBlockedBy(null)} disabled={cancelling}>
+            Keep it
+          </Button>
+          <Button variant="contained" onClick={cancelBlockingMeeting} disabled={cancelling}>
+            {cancelling ? 'Cancelling…' : 'Cancel it and continue'}
           </Button>
         </DialogActions>
       </Dialog>

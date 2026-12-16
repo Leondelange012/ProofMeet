@@ -1,0 +1,15 @@
+-- AlterEnum
+-- Add CANCELLED to AttendanceStatus.
+--
+-- A participant who clicks Join on a meeting the host never starts needs a
+-- way out. Previously the record sat IN_PROGRESS indefinitely and the
+-- join guard refused any further attempt, locking them out until the
+-- finalizer swept it up - up to an hour for a 60-minute meeting. Reported by
+-- the first external tester on 2026-12-16.
+--
+-- CANCELLED rather than reusing COMPLETED: COMPLETED asserts attendance
+-- occurred, which would be false, and would generate a court card for a
+-- meeting nobody attended. FLAGGED implies suspicion, which is also wrong.
+--
+-- Follows the same pattern as 20261210120000_add_skipped_to_digest_status.
+ALTER TYPE "AttendanceStatus" ADD VALUE IF NOT EXISTS 'CANCELLED';

@@ -70,6 +70,40 @@ export async function finalizePendingMeetings(): Promise<void> {
         const now = new Date();
         const gracePeriod = 1 * 60 * 1000; // 1 minute grace period (reduced for faster processing)
 
+        // Abandon early when nothing ever happened.
+        //
+        // A participant who clicks Join on a meeting the host never starts
+        // generates no activity at all. Waiting out the full meeting duration
+        // before clearing the record locks them out of joining anything else -
+        // up to an hour for a 60-minute meeting. Reported by the first
+        // external tester on 2026-12-16.
+        //
+        // CANCELLED rather than COMPLETED: no attendance occurred, so a
+        // court card showing ~2% would be a phantom failure on their record.
+        const timelineForAbandon = (record.activityTimeline as any)?.events || [];
+        const ABANDON_AFTER_MIN = 15;
+        const hasAnyEvidence = timelineForAbandon.length > 0;
+        const minutesSinceJoin = (now.getTime() - meetingStartTime.getTime()) / 60000;
+
+        if (!hasAnyEvidence && minutesSinceJoin > ABANDON_AFTER_MIN) {
+          await prisma.attendanceRecord.update({
+            where: { id: record.id },
+            data: {
+              status: 'CANCELLED',
+              leaveTime: now,
+              totalDurationMin: 0,
+              activeDurationMin: 0,
+              idleDurationMin: 0,
+              attendancePercent: 0,
+            },
+          });
+          logger.info(
+            `   🚫 Auto-cancelled ${record.id} - no activity ${Math.round(minutesSinceJoin)} min after join ` +
+              `(host likely never started "${record.meetingName}")`
+          );
+          continue;
+        }
+
         if (now.getTime() > (meetingEndTime.getTime() + gracePeriod)) {
           // Meeting ended more than 1 minute ago - auto-complete it
           // CRITICAL FIX: Use actual last activity time, NOT scheduled end time

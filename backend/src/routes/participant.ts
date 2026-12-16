@@ -549,19 +549,33 @@ router.post(
         });
       }
 
-      // Check if already attending
+      // A participant can only be in one meeting at a time. The guard used to
+      // scope to this externalMeetingId, which failed in practice: a single
+      // Zoom room legitimately appears as many directory rows, one per
+      // scheduled slot - "AA The Way Out" has 22 rows for one room - so
+      // joining a different row created a second IN_PROGRESS record. The
+      // first external tester produced three.
       const existingAttendance = await prisma.attendanceRecord.findFirst({
-        where: {
-          participantId,
-          externalMeetingId: meetingId,
-          status: 'IN_PROGRESS',
-        },
+        where: { participantId, status: 'IN_PROGRESS' },
+        include: { externalMeeting: { select: { name: true } } },
+        orderBy: { joinTime: 'desc' },
       });
 
       if (existingAttendance) {
+        // Name the meeting and offer the way out, rather than a bare refusal.
+        // Without this the participant is simply stuck - which is exactly
+        // what happened on 2026-12-16.
         return res.status(400).json({
           success: false,
-          error: 'Already attending this meeting',
+          error: 'You are already in a meeting',
+          details: {
+            attendanceId: existingAttendance.id,
+            meetingName: existingAttendance.externalMeeting?.name || existingAttendance.meetingName,
+            joinedAt: existingAttendance.joinTime,
+            message:
+              'Finish or cancel that meeting before joining another. If the host never started it, cancel it.',
+            cancelUrl: `/api/participant/attendance/${existingAttendance.id}/cancel`,
+          },
         });
       }
 
@@ -1144,6 +1158,66 @@ router.post(
     }
   }
 );
+
+/**
+ * POST /api/participant/attendance/:attendanceId/cancel
+ *
+ * Abandon a join without recording attendance. The usual case is that the
+ * host never started the meeting.
+ *
+ * Marks the record CANCELLED rather than COMPLETED: no attendance occurred,
+ * so claiming otherwise would put a 0% court card on the participant's
+ * history for a meeting that never happened. Cancelled records generate no
+ * court card and do not count against compliance.
+ *
+ * Only IN_PROGRESS records can be cancelled - a completed meeting cannot be
+ * retroactively withdrawn.
+ */
+router.post('/attendance/:attendanceId/cancel', async (req: Request, res: Response) => {
+  try {
+    const participantId = req.user!.id;
+    const { attendanceId } = req.params;
+
+    const attendance = await prisma.attendanceRecord.findFirst({
+      where: { id: attendanceId, participantId },
+      select: { id: true, status: true, meetingName: true },
+    });
+
+    if (!attendance) {
+      return res.status(404).json({ success: false, error: 'Attendance record not found' });
+    }
+
+    if (attendance.status !== 'IN_PROGRESS') {
+      return res.status(400).json({
+        success: false,
+        error: `Cannot cancel a meeting that is already ${attendance.status.toLowerCase()}`,
+      });
+    }
+
+    const updated = await prisma.attendanceRecord.update({
+      where: { id: attendanceId },
+      data: {
+        status: 'CANCELLED',
+        leaveTime: new Date(),
+        totalDurationMin: 0,
+        activeDurationMin: 0,
+        idleDurationMin: 0,
+        attendancePercent: 0,
+      },
+      select: { id: true, status: true, meetingName: true },
+    });
+
+    logger.info(`Attendance cancelled by participant: ${attendanceId} (${attendance.meetingName})`);
+    res.json({
+      success: true,
+      message: 'Meeting cancelled. You can now join another meeting.',
+      data: updated,
+    });
+  } catch (error: any) {
+    logger.error('Cancel attendance error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
 
 /**
  * POST /api/participant/attendance/:attendanceId/webcam-consent
