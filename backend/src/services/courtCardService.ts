@@ -974,11 +974,14 @@ export async function getCourtCard(attendanceRecordId: string): Promise<any> {
   const courtCard = await prisma.courtCard.findUnique({
     where: { attendanceRecordId },
     include: {
+      // Must be `select` only. This previously carried BOTH `select` and
+      // `include` on the same relation, which Prisma rejects outright - so
+      // this function threw on every call and GET /court-card/:id returned
+      // 500 for every participant, always. Relations are selected inline
+      // instead, which is the supported form.
       attendanceRecord: {
         select: {
           participantId: true,
-        },
-        include: {
           webcamSnapshots: {
             select: {
               id: true,
