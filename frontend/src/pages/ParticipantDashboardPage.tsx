@@ -17,6 +17,7 @@ import {
   LinearProgress,
   IconButton,
   Tooltip,
+  Button,
 } from '@mui/material';
 import {
   CheckCircle,
@@ -46,6 +47,7 @@ const ParticipantDashboardPage: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState('');
   const [viewerOpen, setViewerOpen] = useState(false);
   const [selectedCourtCard, setSelectedCourtCard] = useState<{ attendanceId: string; cardNumber: string } | null>(null);
+  const [cancellingActive, setCancellingActive] = useState(false);
 
   // WebSocket connection
   useWebSocketConnection();
@@ -168,6 +170,26 @@ const ParticipantDashboardPage: React.FC = () => {
   const progress = dashboardData?.progress?.thisWeek;
   const requirements = dashboardData?.requirements;
   const recentAttendance = dashboardData?.recentMeetings || [];
+
+  // The meeting currently holding this participant open, if any. Derived from
+  // data already loaded, so it costs no extra request.
+  const activeMeeting = recentAttendance.find((m: any) => m.status === 'IN_PROGRESS');
+
+  const cancelActiveMeeting = async (attendanceId: string) => {
+    setCancellingActive(true);
+    try {
+      await axios.post(
+        `${API_BASE_URL}/participant/attendance/${attendanceId}/cancel`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      await loadDashboard(true);
+    } catch (e: any) {
+      setError(e.response?.data?.error || 'Could not cancel that meeting');
+    } finally {
+      setCancellingActive(false);
+    }
+  };
   const progressPercentage = requirements?.meetingsPerWeek 
     ? Math.min((progress?.attended || 0) / requirements.meetingsPerWeek * 100, 100)
     : 0;
@@ -205,6 +227,39 @@ const ParticipantDashboardPage: React.FC = () => {
       {error && (
         <Alert severity="error" sx={{ mb: 3 }}>
           {error}
+        </Alert>
+      )}
+
+      {/* In-progress meeting banner.
+          Without this, a participant who joined a meeting that never started
+          has no way to discover they are blocked - they only find out when a
+          later join is refused. This surfaces the state and the way out at
+          the top of the first page they see. */}
+      {activeMeeting && (
+        <Alert
+          severity="info"
+          sx={{ mb: 3 }}
+          action={
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              <Button
+                size="small"
+                color="inherit"
+                disabled={cancellingActive}
+                onClick={() => cancelActiveMeeting(activeMeeting.id)}
+              >
+                {cancellingActive ? 'Cancelling…' : "Didn't attend — cancel"}
+              </Button>
+            </Box>
+          }
+        >
+          <Typography variant="body2" fontWeight="medium">
+            You're currently marked as in a meeting: {activeMeeting.meetingName}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Started {new Date(activeMeeting.joinTime).toLocaleTimeString()}. You can't
+            join another meeting until this one finishes. If the host never started it,
+            or you've already left, cancel it — nothing is recorded against you.
+          </Typography>
         </Alert>
       )}
 

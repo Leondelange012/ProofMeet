@@ -26,12 +26,21 @@ import {
   Info,
 } from '@mui/icons-material';
 import { useNavigate, useLocation } from 'react-router-dom';
+import axios from 'axios';
+import { useAuthStoreV2 } from '../hooks/useAuthStore-v2';
 import ActivityMonitor from '../components/ActivityMonitor';
 // WebcamSnapshotCapture disabled - conflicts with Zoom camera access
+
+const API_BASE_URL =
+  (import.meta as any).env?.VITE_API_BASE_URL ||
+  'https://proofmeet-backend-production.up.railway.app/api';
 
 const ActiveMeetingPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { token } = useAuthStoreV2();
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   
   // Try to get from navigation state or sessionStorage
   const stateData = location.state || {};
@@ -73,6 +82,26 @@ const ActiveMeetingPage: React.FC = () => {
     // Don't clear session storage - tracking continues!
     // Just navigate back to dashboard
     navigate('/participant/dashboard');
+  };
+
+  const handleCancelMeeting = async () => {
+    setCancelling(true);
+    try {
+      await axios.post(
+        `${API_BASE_URL}/participant/attendance/${attendanceId}/cancel`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      // Clear here specifically: unlike returning to the dashboard, this
+      // meeting is finished with, so the stale ids must not linger.
+      sessionStorage.removeItem('activeAttendanceId');
+      sessionStorage.removeItem('activeMeetingName');
+      sessionStorage.removeItem('activeMeetingUrl');
+      navigate('/participant/dashboard');
+    } catch (e: any) {
+      setCancelError(e.response?.data?.error || 'Could not cancel this meeting');
+      setCancelling(false);
+    }
   };
 
   if (!attendanceId) {
@@ -228,9 +257,18 @@ const ActiveMeetingPage: React.FC = () => {
             <Typography variant="h6" gutterBottom>
               📊 View Your Progress
             </Typography>
+            {/* Corrected 2026-12-16. This previously said attendance was
+                tracked "entirely through Zoom webhooks, so there's no need to
+                keep this page open". That is only true for test meetings
+                hosted on ProofMeet's own Zoom account. Zoom sends us nothing
+                about externally hosted AA and NA meetings, where this tab's
+                activity IS the record - so that advice actively produced bad
+                attendance data. */}
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Return to your dashboard at any time. Your attendance is tracked entirely through 
-              Zoom webhooks, so there's no need to keep this page open while in your meeting.
+              Please keep this tab open in the background for the whole meeting.
+              For meetings run by other organisations, this tab is how your
+              attendance is recorded — closing it can leave your attendance
+              incomplete.
             </Typography>
             <Button
               variant="contained"
@@ -240,6 +278,26 @@ const ActiveMeetingPage: React.FC = () => {
             >
               Return to Dashboard
             </Button>
+
+            {/* Escape hatch for the common case of a host who never starts.
+                Without this the participant is stuck until the record ages
+                out, and cannot join anything else meanwhile. */}
+            <Button
+              fullWidth
+              size="small"
+              color="inherit"
+              sx={{ mt: 1.5 }}
+              disabled={cancelling}
+              onClick={handleCancelMeeting}
+            >
+              {cancelling ? 'Cancelling…' : "Host never started — cancel this meeting"}
+            </Button>
+
+            {cancelError && (
+              <Alert severity="warning" sx={{ mt: 1.5 }}>
+                {cancelError}
+              </Alert>
+            )}
           </CardContent>
         </Card>
       </Box>
