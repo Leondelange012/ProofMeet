@@ -182,8 +182,26 @@ What to report:
 Step 5: Check Your Attendance
 
 17. After leaving the Zoom meeting, return to ProofMeet
-18. Wait 1-2 minutes for the system to process your attendance
-19. Refresh your dashboard or click "Sync Latest Data" if available
+18. Wait for the system to process your attendance. The court card is NOT
+    instant, and how long it takes depends on the kind of meeting:
+
+      Test meetings created by a Court Representative
+        Usually 2-3 minutes after you leave the Zoom meeting.
+
+      Real AA and NA meetings
+        A few minutes after the meeting's SCHEDULED end time - not when you
+        personally leave. Join a 7:00-8:00pm meeting and leave at 7:45pm,
+        and the card arrives around 8:02pm.
+
+      The difference exists because Zoom tells us when you leave a meeting
+      we host, but tells us nothing about meetings run by other
+      organisations. For those we wait for the scheduled end before closing
+      the record.
+
+      If nothing has appeared 10 minutes past the scheduled end, that IS
+      worth reporting.
+
+19. Refresh your dashboard
 20. Go to "My Attendance" or "Meeting History"
 
 What you should see:

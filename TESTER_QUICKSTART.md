@@ -93,14 +93,30 @@ it hanging.
 
 STEP 5 - AFTER THE MEETING
 
-Go back to your ProofMeet dashboard. You should see:
+HOW LONG THE COURT CARD TAKES
+
+Your court card is NOT instant. If you look straight after leaving and
+don't see it, that is normal - give it a few minutes.
+
+  Test meetings created by your Court Representative
+    Usually 2-3 minutes after you leave the Zoom meeting.
+
+  Real AA and NA meetings
+    A few minutes after the meeting's SCHEDULED end time - not when you
+    personally leave.
+
+    So if you join a 60-minute meeting that runs 7:00-8:00pm and leave at
+    7:45pm, expect your card at around 8:02pm, not 7:47pm.
+
+Either way, refresh your dashboard after a few minutes. If it still hasn't
+appeared after 10 minutes past the meeting's scheduled end, that IS worth
+reporting.
+
+Once it appears you will see:
 
   - The meeting in your recent attendance
   - How long you attended, and your attendance percentage
-  - A court card, usually within a few minutes of the meeting's scheduled
-    end time
-
-You can view the court card and download it as a PDF.
+  - The court card, which you can view and download as a PDF
 
 You can also add optional notes about the meeting - what the topic was, or
 what you took from it. This is entirely optional and does not affect whether
