@@ -135,14 +135,20 @@ export function formatCourtDateTime(
 
   try {
     if (opts.dateOnly) {
-      // A date alone still needs its zone: the same instant can be two
-      // different calendar days either side of a timezone boundary.
+      // meetingDate is a DATE-ONLY column (@db.Date), stored as midnight UTC.
+      // It represents a calendar date, not an instant, so converting it to a
+      // timezone is wrong: midnight UTC falls on the PREVIOUS day in any
+      // negative offset, which made a 17 December meeting print as 16
+      // December on an America/New_York card.
+      //
+      // Read the UTC components directly and attach no zone label - a
+      // calendar date does not have one.
       return new Intl.DateTimeFormat('en-US', {
-        timeZone: zone,
+        timeZone: 'UTC',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
-      }).format(d) + ` (${zone})`;
+      }).format(d);
     }
     if (opts.timeOnly) {
       return new Intl.DateTimeFormat('en-US', {
