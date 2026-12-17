@@ -7,6 +7,8 @@ import { Toaster } from 'react-hot-toast';
 
 // Pages
 import LoginPage from './pages/LoginPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
 import RegisterCourtRepPage from './pages/RegisterCourtRepPage';
 import RegisterParticipantPage from './pages/RegisterParticipantPage';
 import CourtRepDashboardPage from './pages/CourtRepDashboardPage';
@@ -309,11 +311,16 @@ function App() {
               
               {/* Public routes */}
               <Route 
-                path="/login" 
+                path="/login"
                 element={
                   isAuthenticated ? <Navigate to={userType === 'COURT_REP' ? '/court-rep/dashboard' : '/participant/dashboard'} replace /> : <LoginPage />
-                } 
+                }
               />
+
+              {/* Password reset. Public by necessity - someone who cannot sign
+                  in is exactly who needs these. */}
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
               
               <Route 
                 path="/register/court-rep" 

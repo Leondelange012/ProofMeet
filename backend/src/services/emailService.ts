@@ -138,6 +138,36 @@ export async function sendVerificationEmail(email: string, token: string): Promi
 }
 
 /**
+ * Send a password reset link.
+ *
+ * Deliberately plain: no marketing, a short expiry stated up front, and clear
+ * instruction to ignore it if unrequested - because the recipient may be
+ * someone under court supervision for whom an unexpected account email is
+ * alarming.
+ */
+export async function sendPasswordResetEmail(email: string, token: string): Promise<boolean> {
+  const resetUrl = `${getFrontendUrl()}/reset-password/${token}`;
+
+  return sendEmail({
+    to: email,
+    subject: 'ProofMeet - Reset your password',
+    html: `
+      <p>We received a request to reset the password for your ProofMeet account.</p>
+      <p><a href="${resetUrl}">Choose a new password</a></p>
+      <p>This link expires in 1 hour and can only be used once.</p>
+      <p>If you did not request this, you can ignore this email. Your password
+      will not change and your account is unaffected.</p>
+    `,
+    text:
+      `We received a request to reset the password for your ProofMeet account.\n\n` +
+      `Choose a new password: ${resetUrl}\n\n` +
+      `This link expires in 1 hour and can only be used once.\n\n` +
+      `If you did not request this, you can ignore this email. Your password ` +
+      `will not change and your account is unaffected.\n`,
+  });
+}
+
+/**
  * Queue daily digest for a Court Rep
  */
 export async function queueDailyDigest(courtRepId: string, attendanceRecordIds: string[]): Promise<void> {

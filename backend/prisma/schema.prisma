@@ -91,6 +91,12 @@ model User {
   isEmailVerified   Boolean   @default(false) @map("is_email_verified")
   verificationToken String?   @unique @map("verification_token")
   verificationTokenExpiry DateTime? @map("verification_token_expiry")
+
+  // Password reset. Separate from the verification token so that requesting a
+  // reset cannot interfere with email verification, and so a reset token can
+  // be invalidated the moment it is used.
+  resetToken        String?   @unique @map("reset_token")
+  resetTokenExpiry  DateTime? @map("reset_token_expiry")
   
   // Status
   isActive          Boolean   @default(true) @map("is_active")

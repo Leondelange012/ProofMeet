@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { prisma } from '../index';
 import { logger } from '../utils/logger';
-import { sendVerificationEmail } from '../services/emailService';
+import { sendVerificationEmail, sendPasswordResetEmail } from '../services/emailService';
 
 const router = Router();
 
@@ -483,6 +483,113 @@ router.post(
 // ============================================
 // GET CURRENT USER
 // ============================================
+
+// ============================================
+// PASSWORD RESET
+// ============================================
+
+/**
+ * POST /api/auth/forgot-password
+ *
+ * Always responds success, whether or not the address exists. Confirming
+ * which emails have accounts would let anyone enumerate participants of
+ * court-ordered recovery meetings, which is a disclosure worth avoiding
+ * regardless of the convenience cost.
+ */
+router.post(
+  '/forgot-password',
+  [body('email').isEmail().normalizeEmail()],
+  async (req: Request, res: Response) => {
+    const genericResponse = {
+      success: true,
+      message:
+        'If an account exists for that email, a reset link has been sent. ' +
+        'Check your inbox, including spam.',
+    };
+
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        // Even a malformed address gets the generic answer.
+        return res.json(genericResponse);
+      }
+
+      const { email } = req.body;
+      const user = await prisma.user.findUnique({ where: { email } });
+
+      if (!user || !user.isActive) {
+        logger.info(`Password reset requested for unknown/inactive address: ${email}`);
+        return res.json(genericResponse);
+      }
+
+      const resetToken = crypto.randomBytes(32).toString('hex');
+      const resetTokenExpiry = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { resetToken, resetTokenExpiry },
+      });
+
+      const sent = await sendPasswordResetEmail(user.email, resetToken);
+      logger.info(`Password reset email ${sent ? 'sent' : 'FAILED'} for ${user.email}`);
+
+      res.json(genericResponse);
+    } catch (error: any) {
+      logger.error('Forgot password error:', error);
+      // Still generic - an error here must not reveal whether the account exists.
+      res.json(genericResponse);
+    }
+  }
+);
+
+/**
+ * POST /api/auth/reset-password
+ *
+ * Consumes a reset token and sets a new password. The token is cleared on
+ * use, so a link cannot be replayed if it is later found in an inbox.
+ */
+router.post(
+  '/reset-password',
+  [body('token').isString().isLength({ min: 32 }), body('password').isLength({ min: 8 })],
+  async (req: Request, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          error: 'Password must be at least 8 characters',
+          details: errors.array(),
+        });
+      }
+
+      const { token, password } = req.body;
+
+      const user = await prisma.user.findFirst({
+        where: { resetToken: token, resetTokenExpiry: { gt: new Date() } },
+      });
+
+      if (!user) {
+        return res.status(400).json({
+          success: false,
+          error: 'This reset link is invalid or has expired. Please request a new one.',
+        });
+      }
+
+      const passwordHash = await bcrypt.hash(password, parseInt(process.env.BCRYPT_ROUNDS || '12'));
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash, resetToken: null, resetTokenExpiry: null },
+      });
+
+      logger.info(`Password reset completed for ${user.email}`);
+      res.json({ success: true, message: 'Password updated. You can now sign in.' });
+    } catch (error: any) {
+      logger.error('Reset password error:', error);
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
+  }
+);
 
 router.get('/me', async (req: Request, res: Response) => {
   try {

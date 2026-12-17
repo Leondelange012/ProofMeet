@@ -130,6 +130,12 @@ const LoginPage: React.FC = () => {
             </Button>
 
             <Box sx={{ textAlign: 'center', mt: 2 }}>
+              <MuiLink component={Link} to="/forgot-password" variant="body2" underline="hover">
+                Forgot your password?
+              </MuiLink>
+            </Box>
+
+            <Box sx={{ textAlign: 'center', mt: 2 }}>
               <Typography variant="body2" color="text.secondary">
                 Don't have an account?
               </Typography>
