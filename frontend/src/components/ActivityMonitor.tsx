@@ -67,7 +67,9 @@ const ActivityMonitor: React.FC<ActivityMonitorProps> = ({
   const IDLE_THRESHOLD = 120000; // 2 minutes of no activity = idle
   const HEARTBEAT_INTERVAL = 30000; // Send heartbeat every 30 seconds
   const ACTIVITY_THROTTLE_MS = 2000; // Throttle activity events to every 2 seconds
-  const WINDOW_HIDDEN_THRESHOLD = 5000; // 5 seconds hidden = leave event
+  // WINDOW_HIDDEN_THRESHOLD removed 2026-12-17. It was 5 seconds: glancing at
+  // another window for five seconds recorded the participant as having left
+  // the meeting. Presence is now established by heartbeat continuity instead.
 
   // Track user activity - ENHANCED (Tier 2)
   useEffect(() => {
@@ -116,56 +118,29 @@ const ActivityMonitor: React.FC<ActivityMonitorProps> = ({
     window.addEventListener('scroll', updateActivity);
     window.addEventListener('touchstart', updateActivity);
 
-    // Listen to page visibility and track focus time
-    // Also track leave/rejoin events when window visibility changes
-    const handleVisibilityChange = async () => {
+    /**
+     * Track tab visibility for reporting only.
+     *
+     * This deliberately NO LONGER records leave/rejoin events.
+     *
+     * Hiding the tab was treated as leaving the meeting - but backgrounding
+     * this tab is exactly what participants are instructed to do while they
+     * attend on Zoom. The app told people to background it and then recorded
+     * them as absent for doing so.
+     *
+     * Observed in production on 2026-12-17: a participant who attended a full
+     * 62-minute meeting switched to his Zoom window 16 minutes in and was
+     * recorded as having left for the following 63 minutes.
+     *
+     * Presence is established by heartbeats continuing to arrive, which they
+     * do while hidden (throttled to roughly once a minute). A prolonged
+     * absence of heartbeats is the real signal that someone has gone, and
+     * that is measured server-side in calculateActivityDurations.
+     */
+    const handleVisibilityChange = () => {
       const isNowVisible = !document.hidden;
-      const wasVisible = lastWindowState.current;
-      
       setTabFocused(isNowVisible);
-      
-      // Track window state changes for leave/rejoin detection
-      if (!wasVisible && isNowVisible) {
-        // Window was hidden, now visible - potentially rejoined
-        // Wait a bit to see if it's a real rejoin or just a brief flash
-        setTimeout(async () => {
-          if (!document.hidden && isCurrentlyInMeeting.current === false) {
-            console.log('🔄 Window became visible - recording rejoin event');
-            try {
-              const result = await authServiceV2.rejoinMeeting(attendanceId);
-              if (result.success) {
-                isCurrentlyInMeeting.current = true;
-                console.log('✅ Rejoin event recorded successfully');
-              }
-            } catch (error) {
-              console.error('Failed to record rejoin:', error);
-            }
-          }
-        }, 1000);
-      } else if (wasVisible && !isNowVisible) {
-        // Window was visible, now hidden - potentially left
-        // Wait threshold before recording leave (in case it's just a brief blur)
-        setTimeout(async () => {
-          if (document.hidden && isCurrentlyInMeeting.current === true) {
-            console.log('👋 Window hidden for threshold - recording leave event');
-            try {
-              const result = await authServiceV2.leaveMeetingTemp(
-                attendanceId,
-                'Window hidden/tab switched'
-              );
-              if (result.success) {
-                isCurrentlyInMeeting.current = false;
-                console.log('✅ Leave event recorded successfully');
-              }
-            } catch (error) {
-              console.error('Failed to record leave:', error);
-            }
-          }
-        }, WINDOW_HIDDEN_THRESHOLD);
-      }
-      
       lastWindowState.current = isNowVisible;
-      
       if (isNowVisible) {
         updateActivity();
       }

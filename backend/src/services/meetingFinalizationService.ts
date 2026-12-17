@@ -152,9 +152,20 @@ export async function finalizePendingMeetings(): Promise<void> {
           const { calculateActivityDurations } = await import('../routes/zoom-webhooks');
           const { activeDurationMin, idleDurationMin } = calculateActivityDurations({ events: timeline });
           
-          // Use calculated active duration, or fallback to total duration if no activity data
-          const finalActiveDuration = activeDurationMin > 0 ? activeDurationMin : totalDurationMinutes;
-          const finalIdleDuration = idleDurationMin > 0 ? idleDurationMin : 0;
+          // Use calculated active duration, or fallback to total duration if no activity data.
+          //
+          // Clamped to the total: heartbeats can span slightly beyond the
+          // recorded leave time, and active time exceeding total time is
+          // nonsensical on a court document. Idle is likewise bounded by
+          // what is left, so active + idle can never exceed total.
+          const finalActiveDuration = Math.min(
+            activeDurationMin > 0 ? activeDurationMin : totalDurationMinutes,
+            totalDurationMinutes
+          );
+          const finalIdleDuration = Math.min(
+            idleDurationMin > 0 ? idleDurationMin : 0,
+            Math.max(0, totalDurationMinutes - finalActiveDuration)
+          );
 
           // Record how this attendance was actually evidenced. This path was
           // missed when the other three completion paths were fixed on

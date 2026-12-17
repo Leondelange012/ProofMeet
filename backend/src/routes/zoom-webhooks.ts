@@ -289,26 +289,59 @@ export function calculateActivityDurations(activityTimeline: any): {
     return source === 'FRONTEND_MONITOR';
   });
   
-  // Each heartbeat represents approximately 30 seconds of activity
-  const HEARTBEAT_DURATION_SECONDS = 30;
-  
-  const rawActiveDurationMin = Math.floor((activeEvents.length * HEARTBEAT_DURATION_SECONDS) / 60);
-  const rawIdleDurationMin = Math.floor((idleEvents.length * HEARTBEAT_DURATION_SECONDS) / 60);
-  
-  // Ensure active + idle doesn't exceed reasonable bounds
-  // Active time can slightly exceed total due to heartbeat granularity, but cap it at reasonable max
-  const totalCalculatedMin = rawActiveDurationMin + rawIdleDurationMin;
-  
-  // Cap active duration to prevent overflow (max 120% of calculated total for safety)
-  const maxActiveDuration = Math.ceil(totalCalculatedMin * 1.2);
-  const activeDurationMin = Math.min(rawActiveDurationMin, maxActiveDuration);
-  
-  // Idle time should never be negative
-  const idleDurationMin = Math.max(0, rawIdleDurationMin);
-  
-  logger.info(`Activity calculation: ${activeEvents.length} active events, ${idleEvents.length} idle events, total timeline events: ${events.length}`);
-  logger.info(`Duration breakdown: Active=${activeDurationMin}min (raw=${rawActiveDurationMin}min), Idle=${idleDurationMin}min (raw=${rawIdleDurationMin}min)`);
-  
+  // Measure ELAPSED TIME between heartbeats rather than counting them.
+  //
+  // The previous approach multiplied the heartbeat count by an assumed 30
+  // seconds each. ActivityMonitor does fire every 30s, but browsers throttle
+  // timers in BACKGROUND tabs to roughly once a minute - and participants are
+  // explicitly told to keep the ProofMeet tab in the background while they
+  // attend on Zoom. So every heartbeat represented about 60s of presence
+  // while being counted as 30s, halving everyone's active time.
+  //
+  // Observed in production on 2026-12-17: 86 heartbeats with a median gap of
+  // 60.0s over a 79-minute span scored as 34 minutes active. The participant
+  // had attended throughout. The active-time rule requires 40%, so heavier
+  // throttling would fail a compliant participant on a court document.
+  //
+  // Counting elapsed time is immune to the heartbeat interval: whatever the
+  // cadence, the span between consecutive beats is real presence, unless the
+  // gap is long enough that they were plainly away.
+  const beats = [...activeEvents, ...idleEvents]
+    .map((e: any) => ({ t: new Date(e.timestamp).getTime(), idle: e.type === 'IDLE' }))
+    .filter((b) => Number.isFinite(b.t))
+    .sort((a, b) => a.t - b.t);
+
+  // A gap longer than this means they were away, not merely throttled.
+  // Generous relative to the observed 60s cadence so that ordinary
+  // throttling, a slow network, or a sleeping laptop lid do not read as
+  // absence.
+  const AWAY_GAP_MS = 5 * 60 * 1000;
+
+  let activeMs = 0;
+  let idleMs = 0;
+
+  for (let i = 1; i < beats.length; i++) {
+    const gap = beats[i].t - beats[i - 1].t;
+    if (gap <= 0) continue;
+    if (gap > AWAY_GAP_MS) {
+      idleMs += gap;
+    } else if (beats[i - 1].idle) {
+      // The span following an IDLE beat counts as idle.
+      idleMs += gap;
+    } else {
+      activeMs += gap;
+    }
+  }
+
+  const activeDurationMin = Math.max(0, Math.round(activeMs / 60000));
+  const idleDurationMin = Math.max(0, Math.round(idleMs / 60000));
+
+  logger.info(
+    `Activity calculation: ${activeEvents.length} active, ${idleEvents.length} idle beats over ` +
+      `${beats.length > 1 ? Math.round((beats[beats.length - 1].t - beats[0].t) / 60000) : 0} min span`
+  );
+  logger.info(`Duration breakdown: Active=${activeDurationMin}min, Idle=${idleDurationMin}min`);
+
   return { activeDurationMin, idleDurationMin };
 }
 
@@ -731,9 +764,19 @@ async function handleParticipantLeft(event: any) {
     const { activeDurationMin, idleDurationMin } = calculateActivityDurations({ events });
     
     // TRUST ZOOM DATA: Use Zoom's duration as active time if no browser activity was tracked
-    // This ensures attendance is recorded even if the ProofMeet tab was closed
-    const finalActiveDuration = activeDurationMin > 0 ? activeDurationMin : finalDuration;
-    const finalIdleDuration = idleDurationMin > 0 ? idleDurationMin : 0;
+    // This ensures attendance is recorded even if the ProofMeet tab was closed.
+    //
+    // Clamped to Zoom's duration: heartbeats can span slightly beyond the
+    // reported leave, and active time exceeding total time is nonsensical on
+    // a court document. Idle is bounded by what remains.
+    const finalActiveDuration = Math.min(
+      activeDurationMin > 0 ? activeDurationMin : finalDuration,
+      finalDuration
+    );
+    const finalIdleDuration = Math.min(
+      idleDurationMin > 0 ? idleDurationMin : 0,
+      Math.max(0, finalDuration - finalActiveDuration)
+    );
     
     // Update attendance record with REAL data from Zoom webhook
     // Also update joinTime to the effective (earliest) join time for accuracy
