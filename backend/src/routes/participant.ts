@@ -31,6 +31,7 @@ import {
 } from '../services/activityTrackingService';
 import { hashImageData } from '../services/webcamVerification';
 import { storeSnapshotImage } from '../services/objectStorage';
+import { formatCourtDateTime } from '../services/pdfGenerator';
 
 const router = Router();
 
@@ -1446,6 +1447,10 @@ router.get('/court-card-pdf/:attendanceId', async (req: Request, res: Response) 
       },
       include: {
         courtCard: true,
+        // Needed for the meeting's timezone, so times on the court card can
+        // be shown in the zone the meeting is actually scheduled in rather
+        // than the server's.
+        externalMeeting: { select: { timezone: true } },
         participant: {
           include: {
             courtRep: {
@@ -1478,6 +1483,11 @@ router.get('/court-card-pdf/:attendanceId', async (req: Request, res: Response) 
 
     logger.info(`Generating PDF for court card: ${attendance.courtCard.cardNumber}`);
 
+    // Render all times in the meeting's own timezone, named explicitly.
+    // Falls back to UTC rather than the server's zone, which is what
+    // produced unlabelled, misleading times on every card until now.
+    const meetingZone = attendance.externalMeeting?.timezone || 'UTC';
+
     // Generate PDF with court card data
     const PDFDocument = require('pdfkit');
     const doc = new PDFDocument({ margin: 50 });
@@ -1509,14 +1519,14 @@ router.get('/court-card-pdf/:attendanceId', async (req: Request, res: Response) 
     doc.fontSize(14).text('Meeting Details', { underline: true });
     doc.fontSize(12).text(`Meeting: ${attendance.courtCard.meetingName}`);
     doc.text(`Program: ${attendance.courtCard.meetingProgram}`);
-    doc.text(`Date: ${new Date(attendance.courtCard.meetingDate).toLocaleDateString()}`);
+    doc.text(`Date: ${formatCourtDateTime(attendance.courtCard.meetingDate, meetingZone, { dateOnly: true })}`);
     doc.text(`Scheduled Duration: ${attendance.courtCard.meetingDurationMin} minutes`);
     doc.moveDown();
 
     // Attendance metrics
     doc.fontSize(14).text('Attendance Metrics', { underline: true });
-    doc.fontSize(12).text(`Time Joined: ${new Date(attendance.courtCard.joinTime).toLocaleTimeString()}`);
-    doc.text(`Time Left: ${new Date(attendance.courtCard.leaveTime).toLocaleTimeString()}`);
+    doc.fontSize(12).text(`Time Joined: ${formatCourtDateTime(attendance.courtCard.joinTime, meetingZone, { timeOnly: true })}`);
+    doc.text(`Time Left: ${formatCourtDateTime(attendance.courtCard.leaveTime, meetingZone, { timeOnly: true })}`);
     doc.text(`Total Duration: ${attendance.courtCard.totalDurationMin} minutes`);
     doc.text(`Attendance: ${attendance.courtCard.attendancePercent.toFixed(1)}%`);
     doc.moveDown();
@@ -1537,7 +1547,10 @@ router.get('/court-card-pdf/:attendanceId', async (req: Request, res: Response) 
     doc.text(attendance.courtCard.verificationUrl, { link: attendance.courtCard.verificationUrl });
     doc.moveDown();
 
-    doc.fontSize(8).text(`Generated: ${new Date(attendance.courtCard.generatedAt).toLocaleString()}`, { align: 'center' });
+    doc.fontSize(8).text(
+      `Generated: ${formatCourtDateTime(attendance.courtCard.generatedAt, meetingZone)}`,
+      { align: 'center' }
+    );
 
     // Finalize PDF
     doc.end();

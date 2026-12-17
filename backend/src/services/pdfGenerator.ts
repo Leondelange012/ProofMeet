@@ -99,6 +99,73 @@ interface CourtCardPDFData {
   participantIDPhoto?: ParticipantIDPhoto;
   // Audit trail metrics
   auditTrail?: AuditTrailMetrics;
+  /**
+   * IANA zone the meeting is scheduled in. Times are rendered in this zone
+   * and always labelled, so a reader is never shown server time with no
+   * indication of what zone it is. Defaults to UTC when unknown.
+   */
+  meetingTimezone?: string | null;
+}
+
+/**
+ * Format a timestamp for a court-facing document, always with an explicit
+ * timezone.
+ *
+ * Court cards previously rendered times with a bare toLocaleTimeString(),
+ * which uses the SERVER's timezone - UTC on Railway - and prints no label at
+ * all. A participant who attended an 11:17 PM meeting in China had a card
+ * reading "Time Joined: 3:17:36 PM", which a court would read as an
+ * afternoon meeting. Confidently wrong, on every card ever issued.
+ *
+ * Times are shown in the meeting's own timezone where known, because that is
+ * the frame the meeting is scheduled in, and the zone is always named so a
+ * reader never has to guess.
+ */
+export function formatCourtDateTime(
+  value: Date | string | null | undefined,
+  timeZone?: string | null,
+  opts: { dateOnly?: boolean; timeOnly?: boolean } = {}
+): string {
+  if (!value) return 'Not recorded';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return 'Not recorded';
+
+  const zone = timeZone || 'UTC';
+  const base: Intl.DateTimeFormatOptions = { timeZone: zone, timeZoneName: 'short' };
+
+  try {
+    if (opts.dateOnly) {
+      // A date alone still needs its zone: the same instant can be two
+      // different calendar days either side of a timezone boundary.
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(d) + ` (${zone})`;
+    }
+    if (opts.timeOnly) {
+      return new Intl.DateTimeFormat('en-US', {
+        ...base,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(d);
+    }
+    return new Intl.DateTimeFormat('en-US', {
+      ...base,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(d);
+  } catch {
+    // Unknown zone identifier: fall back to UTC rather than silently
+    // printing server time.
+    return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+  }
 }
 
 /**
@@ -492,10 +559,10 @@ export async function generateCourtCardHTML(data: CourtCardPDFData): Promise<str
     <div style="background-color: white; padding: 15px; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 15px;">
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
-          <strong>Meeting Start:</strong> ${new Date(data.auditTrail.startTime).toLocaleString()}
+          <strong>Meeting Start:</strong> ${formatCourtDateTime(data.auditTrail.startTime, data.meetingTimezone)}
         </div>
         <div>
-          <strong>Meeting End:</strong> ${new Date(data.auditTrail.endTime).toLocaleString()}
+          <strong>Meeting End:</strong> ${formatCourtDateTime(data.auditTrail.endTime, data.meetingTimezone)}
         </div>
         <div>
           <strong>Engagement Score:</strong> ${data.auditTrail.engagementScore !== null ? `${data.auditTrail.engagementScore}/100` : 'N/A'}

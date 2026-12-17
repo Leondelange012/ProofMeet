@@ -970,6 +970,9 @@ router.get('/participant/:participantId/court-card-pdf', async (req: Request, re
       qrCodeData: mostRecentCourtCard?.qrCodeData,
       cardHash: mostRecentCourtCard?.cardHash,
       generatedDate: new Date(),
+      // So court card times are shown in the meeting's zone, named, rather
+      // than unlabelled server time.
+      meetingTimezone: (mostRecentAttendance as any)?.externalMeeting?.timezone || null,
       // Include audit trail metrics
       auditTrail,
     };
