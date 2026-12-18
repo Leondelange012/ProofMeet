@@ -1,6 +1,6 @@
 # ProofMeet System Memory Bank
 
-**Last Updated**: 2026-12-11
+**Last Updated**: 2026-12-19
 **Purpose**: Critical system knowledge and architecture reference
 
 > **Picking this project up after a pause? Start here:**
@@ -206,6 +206,91 @@ WHERE "zoomId" LIKE '%908141096%';
 
 ---
 
+## 🐛 The recurring bug class — read this before trusting any metric
+
+**Six separate defects in this codebase shared one shape: a reader checking
+a field, event type, or condition that no writer ever produces.** Each was
+silent — no error, no warning, just a plausible-looking wrong number on a
+court document. Assume more exist.
+
+| Reader expected | Writer actually produced | Effect |
+|---|---|---|
+| `e.data.videoActive` | `type: 'VIDEO_ON'` | Heaviest-weighted engagement factor permanently zero; `NO_VIDEO` flagged on every record |
+| `e.source === 'FRONTEND_MONITOR'` | `e.metadata.source` | Every card claimed "0 activity heartbeats" and blamed the participant |
+| `metadata.totalSnapshots` | nothing | Snapshot count always zero |
+| `metadata.videoOnPercentage` fallback | nothing | Video percentage always zero |
+| `meetingDate` as a timestamp | date-only column (midnight UTC) | "846 min late" CRITICAL violation on **every** card — nothing could ever pass |
+| heartbeat count × 30s | beats throttled to ~60s | Everyone's active time halved; compliant participants at risk of failing |
+
+**When touching any metric that appears on a court card, verify the writer
+exists.** `grep` for the field name and confirm something assigns it. A
+reader with no writer compiles, runs, and produces a confident wrong
+answer.
+
+Two helpers exist to stop the first two recurring: `getEventSource()` in
+`activityTrackingService` handles both event source shapes, and
+`deriveVerificationMethod()` derives verification from the timeline rather
+than hardcoding it.
+
+---
+
+## ⏱️ Presence and duration — the rules that matter
+
+Established the hard way during the December 2026 tester round.
+
+**Presence is heartbeat continuity, not tab focus.** `ActivityMonitor`
+tracks visibility for reporting only. It previously recorded a LEAVE event
+when the tab was hidden for five seconds — while the guides instruct
+participants to background that tab and attend on Zoom. The app told people
+to do something and recorded them absent for doing it.
+
+**Active time is measured as elapsed time between heartbeats**, never as a
+count multiplied by an assumed interval. Browsers throttle background tabs
+to roughly once a minute; the heartbeat fires every 30s when foregrounded.
+Counting assumes a cadence that does not hold.
+
+**The attendance window follows presence, not the schedule.** It used to run
+from `joinTime + scheduled duration`, which truncates anyone arriving early
+by exactly how early they were, and ignores overruns. A tester joined 16
+minutes early to a 60-minute meeting that ran 78; his record closed at 61
+while heartbeats continued. `PRESENCE_SILENCE_MIN` (15) of silence is what
+establishes someone has gone.
+
+**Active and idle are clamped to the recorded total** at every write site.
+Heartbeats can span past the recorded leave, and active > total is
+nonsensical on a court document.
+
+**A participant can only be in one meeting at a time.** The guard checks
+exactly that. It once scoped to `externalMeetingId`, which does not identify
+a meeting: one Zoom room legitimately appears as many directory rows, one
+per scheduled slot — "AA The Way Out" has **22 rows for one room**. Do not
+"deduplicate" that; the rows are correct.
+
+**Joining a meeting the host never starts must be escapable.** Three routes
+out exist (dashboard banner, meeting page, join-refused dialog) plus
+auto-cancel after 15 minutes of no activity. `CANCELLED` is a distinct
+status: no attendance occurred, so `COMPLETED` would produce a phantom
+failing court card.
+
+---
+
+## 🕐 Court card rendering — timezone rules
+
+**Timestamps** render in the meeting's IANA zone and are **always labelled**.
+A bare `toLocaleTimeString()` uses the server zone — UTC on Railway — and
+prints no label: a participant attending at 11:17 PM in China got a card
+reading "3:17 PM".
+
+**Dates do NOT convert.** `meetingDate` is `@db.Date`, stored as midnight
+UTC — a calendar date, not an instant. Converting it shifts it back a day in
+any negative offset, so a 17 December meeting printed as 16 December on a
+US card. Read its UTC components and attach no zone label.
+
+Use `formatCourtDateTime()` in `pdfGenerator`. Never format a court-facing
+date or time by hand.
+
+---
+
 ## 🎥 Attendance Tracking — how it actually works
 
 **This section exists because its absence cost real time.** The memory bank
@@ -245,10 +330,25 @@ Court Rep **test meetings** are on the ProofMeet Zoom account, so webhooks
 fire. The ~1,800 synced **external AA/NA meetings** belong to other people,
 so they almost certainly do not.
 
-**STATUS: pending empirical confirmation** via a live Court Rep test meeting
-(Phase 3, Step 16 of the 2026-12-08 implementation plan). Update this
-section the moment that result is in — it determines what can truthfully be
-claimed to a court about external meetings.
+**STATUS: CONFIRMED 2026-12-11, and again across the tester round.**
+
+Webhooks arrive **only** for ProofMeet-hosted TEST meetings. Every
+externally hosted AA/NA meeting records `SCREEN_ACTIVITY`. Verified by
+pattern across every attendance record since 11 December:
+
+| Meeting type | verificationMethod |
+|---|---|
+| TEST (ProofMeet-hosted) | `ZOOM_WEBHOOK` / `BOTH` |
+| AA/NA (externally hosted) | `SCREEN_ACTIVITY`, always |
+
+**This required a paid Zoom plan.** On the Basic/free tier the entire
+configuration completes successfully — event subscription enabled, endpoint
+URL validated, events selected, app activated — and Zoom silently delivers
+nothing. Account upgraded to Pro on 2026-12-11; webhooks began arriving
+immediately. If they ever stop, check the plan before the code.
+
+An absence of webhooks for AA/NA meetings is **not a regression**. It is the
+architecture. Do not go looking for a bug.
 
 ### Zoom API capability limits (researched 2026-12-09)
 
@@ -265,10 +365,32 @@ evidence of those events exists in Zoom's catalogue. `courtCardService.ts`
 logs *"No VIDEO_ON/OFF events found — video state UNKNOWN"*, which is
 probably the normal path.
 
-**The Zoom Meeting SDK is the unlock for both problems** — it emits a
-`user-updated` event covering mute, video and raise hand, observable for any
-meeting because the client runs in our page. See
-`docs/superpowers/specs/2026-12-09-product-roadmap.md`.
+**Camera events confirmed absent 2026-12-11.** A live meeting with
+deliberate camera on/off/on cycling produced exactly two events,
+`ZOOM_JOINED` and `ZOOM_LEFT`, on a Pro account with both video events
+subscribed. The handler for `meeting.participant_video_on` has never been
+reachable and never will be.
+
+**The Zoom Meeting SDK would unlock video, mute and raise hand** — it emits
+`user-updated` covering all three, observable for any meeting because the
+client runs in our page. But since **2 March 2026** it cannot join
+externally hosted meetings without an OBF/ZAK token, which requires every
+participant to hold a Zoom account and complete an OAuth consent flow, and
+the host must permit web client joins. Straightforward for our own
+meetings; friction-heavy at three steps for the external meetings that
+constitute the real use case.
+
+**The open question is whether a browser can read the camera while Zoom
+holds it.** If yes, continuous photographic capture is ~1 day's work with no
+Zoom dependency and works for all external meetings. If no, continuous
+capture needs the SDK. `ActiveMeetingPage` now probes this automatically
+three minutes into every meeting; read the verdict at
+`GET /api/admin/camera-probe-results`. The claim in the old code that "camera
+can only be accessed by one app at a time" was never tested — treat it as
+unverified until the probe reports.
+
+See `docs/superpowers/specs/2026-12-11-video-attendance-capture-scoping.md`
+and `2026-12-09-product-roadmap.md`.
 
 ### `verificationMethod` — do not hardcode it
 
