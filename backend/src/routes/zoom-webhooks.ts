@@ -32,15 +32,60 @@ const ENFORCE_SIGNATURE = process.env.ZOOM_WEBHOOK_ENFORCE_SIGNATURE === 'true';
 /**
  * Rolling record of the last few signature checks, so the rollout can be
  * confirmed via /api/admin/webhook-health instead of trawling Railway logs.
- * In-memory only: it resets on deploy, which is fine for a rollout check.
+ *
+ * Persisted to the database rather than held in memory. The in-memory version
+ * was cleared by every deploy, and since deploys are frequent the log was
+ * empty every time it was checked - so there was never evidence on which to
+ * safely turn enforcement on. An audit trail that disappears on restart
+ * cannot answer the question it exists to answer.
  */
 const signatureAudit: Array<{ at: string; event: string; result: string }> = [];
 
-export function getWebhookAuthStatus() {
+async function recordSignatureCheck(event: string, result: string): Promise<void> {
+  signatureAudit.push({ at: new Date().toISOString(), event, result });
+  if (signatureAudit.length > 20) signatureAudit.shift();
+
+  // Best-effort durable copy. Never let audit bookkeeping break webhook
+  // processing - a failure to log must not cost us an attendance event.
+  try {
+    await prisma.auditLog.create({
+      data: {
+        action: 'ZOOM_WEBHOOK_SIGNATURE',
+        resource: 'zoom_webhooks',
+        resourceId: event,
+        details: { result, enforcing: ENFORCE_SIGNATURE },
+      },
+    });
+  } catch (err: any) {
+    logger.warn(`Could not persist signature audit entry: ${err.message}`);
+  }
+}
+
+export async function getWebhookAuthStatus() {
+  let persisted: Array<{ at: string; event: string; result: string }> = [];
+  try {
+    const rows = await prisma.auditLog.findMany({
+      where: { action: 'ZOOM_WEBHOOK_SIGNATURE' },
+      orderBy: { timestamp: 'desc' },
+      take: 10,
+      select: { timestamp: true, resourceId: true, details: true },
+    });
+    persisted = rows.map((r) => ({
+      at: r.timestamp.toISOString(),
+      event: r.resourceId || 'unknown',
+      result: (r.details as any)?.result || 'unknown',
+    }));
+  } catch {
+    // Fall back to whatever this process has seen.
+  }
+
   return {
     secretConfigured: Boolean(ZOOM_WEBHOOK_SECRET),
     enforcing: ENFORCE_SIGNATURE,
-    recentChecks: signatureAudit.slice(-10),
+    recentChecks: persisted.length ? persisted : signatureAudit.slice(-10),
+    note: persisted.length
+      ? undefined
+      : 'No signature checks recorded yet. Zoom only sends webhooks for meetings hosted on this account.',
   };
 }
 
@@ -184,12 +229,8 @@ router.post('/zoom', async (req: Request, res: Response) => {
         : 'valid'
       : `INVALID (${auth.reason})`;
 
-    signatureAudit.push({
-      at: new Date().toISOString(),
-      event: event.event,
-      result: signatureResult,
-    });
-    if (signatureAudit.length > 20) signatureAudit.shift();
+    // Fire and forget: never delay webhook processing on audit bookkeeping.
+    void recordSignatureCheck(event.event, signatureResult);
 
     logger.info(`📅 Zoom webhook event: ${event.event}`, {
       meetingId: event.payload?.object?.id,

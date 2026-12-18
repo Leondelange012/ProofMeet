@@ -414,7 +414,7 @@ router.get('/email-health', async (req: Request, res: Response) => {
  */
 router.get('/webhook-health', async (_req: Request, res: Response) => {
   try {
-    res.json({ success: true, data: getWebhookAuthStatus() });
+    res.json({ success: true, data: await getWebhookAuthStatus() });
   } catch (error: any) {
     logger.error('Admin webhook health error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
