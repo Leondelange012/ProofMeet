@@ -98,19 +98,20 @@ HOW LONG THE COURT CARD TAKES
 Your court card is NOT instant. If you look straight after leaving and
 don't see it, that is normal - give it a few minutes.
 
-  Test meetings created by your Court Representative
-    Usually 2-3 minutes after you leave the Zoom meeting.
+  If you close the ProofMeet tab when you leave
+    Usually 2-3 minutes.
 
-  Real AA and NA meetings
-    A few minutes after the meeting's SCHEDULED end time - not when you
-    personally leave.
+  If you leave the tab open
+    Up to about 15 minutes. ProofMeet keeps your record open while the tab
+    is still checking in, because that is how it knows you have not simply
+    stepped away. Once the check-ins stop for a while, it closes the record
+    and produces your card.
 
-    So if you join a 60-minute meeting that runs 7:00-8:00pm and leave at
-    7:45pm, expect your card at around 8:02pm, not 7:47pm.
+    This is deliberate: meetings overrun, and people join early. Closing
+    the record on a timer would cut your attendance short.
 
-Either way, refresh your dashboard after a few minutes. If it still hasn't
-appeared after 10 minutes past the meeting's scheduled end, that IS worth
-reporting.
+Refresh your dashboard after a few minutes. If nothing has appeared 20
+minutes after you left, that IS worth reporting.
 
 Once it appears you will see:
 
@@ -174,9 +175,8 @@ Being upfront so you don't waste time reporting these:
     Temporarily removed. Your dashboard shows your attendance and court
     cards.
 
-  Password reset
-    There is no "forgot password" option yet. If you get locked out, contact
-    us and we will reset it manually.
+  (Password reset now works - use "Forgot your password?" on the sign-in
+  page. The link is valid for one hour and can be used once.)
 
   How external meetings are verified
     For AA and NA meetings run by other organisations, ProofMeet records

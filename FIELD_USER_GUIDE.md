@@ -44,7 +44,7 @@ Before You Begin:
 
 2. Login to your account
    - Use your email and password
-   - There is no password reset yet. If you are locked out, contact us.
+   - Forgot your password? Use the link on the sign-in page.
    - You should see your dashboard
 
 3. Check your dashboard
@@ -183,23 +183,23 @@ Step 5: Check Your Attendance
 
 17. After leaving the Zoom meeting, return to ProofMeet
 18. Wait for the system to process your attendance. The court card is NOT
-    instant, and how long it takes depends on the kind of meeting:
+    instant.
 
-      Test meetings created by a Court Representative
-        Usually 2-3 minutes after you leave the Zoom meeting.
+      If you close the ProofMeet tab when you leave
+        Usually 2-3 minutes.
 
-      Real AA and NA meetings
-        A few minutes after the meeting's SCHEDULED end time - not when you
-        personally leave. Join a 7:00-8:00pm meeting and leave at 7:45pm,
-        and the card arrives around 8:02pm.
+      If you leave the tab open
+        Up to about 15 minutes. ProofMeet keeps your record open while the
+        tab is still checking in, because that is how it knows you have not
+        simply stepped away. Once the check-ins stop for a while, it closes
+        the record and produces your card.
 
-      The difference exists because Zoom tells us when you leave a meeting
-      we host, but tells us nothing about meetings run by other
-      organisations. For those we wait for the scheduled end before closing
-      the record.
+      This is deliberate. Meetings overrun and people join early, so closing
+      the record on a fixed timer would cut attendance short - which is
+      exactly what used to happen.
 
-      If nothing has appeared 10 minutes past the scheduled end, that IS
-      worth reporting.
+      If nothing has appeared 20 minutes after you left, that IS worth
+      reporting.
 
 19. Refresh your dashboard
 20. Go to "My Attendance" or "Meeting History"

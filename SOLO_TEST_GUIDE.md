@@ -188,7 +188,6 @@ KNOWN GAPS
 
 Listed so you do not spend time reporting them:
 
-  - No password reset. If you get locked out, contact us.
   - Participants get no confirmation emails.
   - Only AA and NA meetings are in the directory. No SMART Recovery.
   - The Compliance page is temporarily removed.
