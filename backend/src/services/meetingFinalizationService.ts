@@ -13,6 +13,16 @@ import { createAttendanceBlock } from './attendanceLedger';
 import { queueDailyDigest } from './emailService';
 import { deriveVerificationMethod } from './activityTrackingService';
 
+/**
+ * How long heartbeats must stop before a participant counts as gone.
+ *
+ * Generous on purpose: background tabs throttle, networks drop, laptops
+ * sleep. Closing a record on a shorter silence risks truncating someone who
+ * is still sitting in the meeting - which is exactly what happened before
+ * presence was allowed to extend past the scheduled end.
+ */
+const PRESENCE_SILENCE_MIN = 15;
+
 const prisma = new PrismaClient();
 
 /**
@@ -66,9 +76,47 @@ export async function finalizePendingMeetings(): Promise<void> {
       try {
         const meetingStartTime = record.joinTime;
         const meetingDuration = record.externalMeeting?.durationMinutes || 60;
-        const meetingEndTime = new Date(meetingStartTime.getTime() + meetingDuration * 60 * 1000);
         const now = new Date();
         const gracePeriod = 1 * 60 * 1000; // 1 minute grace period (reduced for faster processing)
+
+        // Keep the record open while heartbeats are still arriving.
+        //
+        // The window used to run from joinTime + scheduled duration, which
+        // truncates anyone who joins early by exactly how early they were. A
+        // tester joined 16 minutes before the scheduled start of a 60-minute
+        // meeting that overran to 78 minutes; his window expired mid-meeting
+        // and the record closed at 61 minutes while his heartbeats continued
+        // for another 16.
+        //
+        // Meetings also simply overrun. Someone present and checking in has
+        // not left, whatever the schedule said, so presence takes precedence
+        // over the clock. PRESENCE_SILENCE_MIN of silence
+        // is what actually establishes that someone has gone.
+        const timeline = (record.activityTimeline as any)?.events || [];
+        const lastBeat = timeline
+          .filter((e: any) => e.type === 'ACTIVE' || e.type === 'IDLE')
+          .map((e: any) => new Date(e.timestamp).getTime())
+          .filter((t: number) => Number.isFinite(t))
+          .sort((a: number, b: number) => a - b)
+          .pop();
+
+        const scheduledEnd = meetingStartTime.getTime() + meetingDuration * 60 * 1000;
+        const stillCheckingIn =
+          lastBeat && now.getTime() - lastBeat < PRESENCE_SILENCE_MIN * 60 * 1000;
+
+        // End the window at the scheduled end, or at the last heartbeat if
+        // they were still present beyond it.
+        const meetingEndTime = new Date(
+          lastBeat ? Math.max(scheduledEnd, lastBeat) : scheduledEnd
+        );
+
+        if (stillCheckingIn && now.getTime() < lastBeat + PRESENCE_SILENCE_MIN * 60 * 1000) {
+          logger.info(
+            `   ⏳ SKIPPING ${record.id} - still receiving heartbeats ` +
+              `(last ${Math.round((now.getTime() - lastBeat) / 60000)} min ago)`
+          );
+          continue;
+        }
 
         // Abandon early when nothing ever happened.
         //

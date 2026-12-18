@@ -71,13 +71,40 @@ const ActivityMonitor: React.FC<ActivityMonitorProps> = ({
   // another window for five seconds recorded the participant as having left
   // the meeting. Presence is now established by heartbeat continuity instead.
 
-  // Track user activity - ENHANCED (Tier 2)
+  // Latest values, readable from effects that must not re-run when they
+  // change. Declared before the effects below, which read them.
+  //
+  // A parent passing an inline arrow function for onActivityChange would
+  // otherwise rebind every window listener on each of its own renders.
+  const onActivityChangeRef = useRef(onActivityChange);
+  const lastActivityRef = useRef(lastActivityTime);
+  const isActiveRef = useRef(isActive);
+
+  useEffect(() => {
+    onActivityChangeRef.current = onActivityChange;
+  }, [onActivityChange]);
+  useEffect(() => {
+    lastActivityRef.current = lastActivityTime;
+  }, [lastActivityTime]);
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
+
+  /**
+   * Track user activity.
+   *
+   * Binds window listeners ONCE. This previously depended on isActive, so
+   * every idle/active transition tore down and re-added four window
+   * listeners and two intervals. Combined with the idle check below - which
+   * rebuilt on every mouse move - the component churned timers and listeners
+   * continuously for the length of a meeting.
+   */
   useEffect(() => {
     const updateActivity = () => {
       setLastActivityTime(Date.now());
-      if (!isActive) {
+      if (!isActiveRef.current) {
         setIsActive(true);
-        onActivityChange?.(true);
+        onActivityChangeRef.current?.(true);
       }
     };
 
@@ -166,17 +193,29 @@ const ActivityMonitor: React.FC<ActivityMonitorProps> = ({
         clearTimeout(activityThrottle.current);
       }
     };
-  }, [isActive, onActivityChange, attendanceId]);
+  }, [attendanceId]);
 
-  // Check for idle state
+  /**
+   * Check for idle state.
+   *
+   * Runs ONCE for the life of the component. It previously depended on
+   * lastActivityTime, which updates on every mouse movement - up to once
+   * every two seconds - so this interval was destroyed and recreated
+   * thousands of times across a meeting.
+   *
+   * A tester reported Zoom freezing on the two nights he used ProofMeet and
+   * on no other occasion. Continuous timer churn in a background tab for 80
+   * minutes is a plausible cause, and is worth removing regardless: an
+   * attendance monitor must not degrade the meeting it is monitoring.
+   */
   useEffect(() => {
     activityCheckInterval.current = setInterval(() => {
-      const timeSinceActivity = Date.now() - lastActivityTime;
+      const timeSinceActivity = Date.now() - lastActivityRef.current;
       const shouldBeActive = timeSinceActivity < IDLE_THRESHOLD;
 
-      if (shouldBeActive !== isActive) {
+      if (shouldBeActive !== isActiveRef.current) {
         setIsActive(shouldBeActive);
-        onActivityChange?.(shouldBeActive);
+        onActivityChangeRef.current?.(shouldBeActive);
       }
     }, 5000); // Check every 5 seconds
 
@@ -185,7 +224,7 @@ const ActivityMonitor: React.FC<ActivityMonitorProps> = ({
         clearInterval(activityCheckInterval.current);
       }
     };
-  }, [lastActivityTime, isActive, onActivityChange]);
+  }, []);
 
   // Send heartbeat to backend - ENHANCED (Tier 2)
   // Uses new track-activity endpoint for consistent activity tracking
@@ -263,7 +302,7 @@ const ActivityMonitor: React.FC<ActivityMonitorProps> = ({
     if (timeUntilIdle < 30000 && timeUntilIdle > 0 && isActive) {
       console.warn(`⚠️ User will be marked idle in ${Math.floor(timeUntilIdle / 1000)} seconds`);
     }
-  }, [lastActivityTime, isActive]);
+  }, []);
 
   return (
     <Box
