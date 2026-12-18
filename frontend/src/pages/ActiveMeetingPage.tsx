@@ -28,6 +28,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useAuthStoreV2 } from '../hooks/useAuthStore-v2';
+import { probeCameraAvailability } from '../utils/cameraAvailability';
 import ActivityMonitor from '../components/ActivityMonitor';
 // WebcamSnapshotCapture disabled - conflicts with Zoom camera access
 
@@ -83,6 +84,43 @@ const ActiveMeetingPage: React.FC = () => {
     // Just navigate back to dashboard
     navigate('/participant/dashboard');
   };
+
+  /**
+   * Probe camera availability a few minutes into the meeting, once Zoom has
+   * settled and is actually holding the camera.
+   *
+   * This is the question that decides whether continuous video verification
+   * is a day's work or a month: can a browser read the camera while Zoom has
+   * it? Rather than asking a tester to run a manual experiment and report
+   * back, the app finds out and reports it itself.
+   *
+   * Opens the camera for well under a second and releases it immediately. No
+   * frame is captured and no image leaves the device - only the outcome.
+   */
+  useEffect(() => {
+    if (!attendanceId || !token) return;
+
+    // Wait three minutes: probing immediately would catch Zoom mid-startup
+    // and could misreport a transient state as a permanent one.
+    const timer = setTimeout(async () => {
+      try {
+        const result = await probeCameraAvailability();
+        await axios.post(
+          `${API_BASE_URL}/participant/attendance/${attendanceId}/camera-probe`,
+          {
+            availability: result.availability,
+            detail: result.detail,
+            platform: navigator.userAgent.slice(0, 200),
+          },
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+      } catch {
+        // Diagnostic only - never disturb the meeting over it.
+      }
+    }, 3 * 60 * 1000);
+
+    return () => clearTimeout(timer);
+  }, [attendanceId, token]);
 
   const handleCancelMeeting = async () => {
     setCancelling(true);

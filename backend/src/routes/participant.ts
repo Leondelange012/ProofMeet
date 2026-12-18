@@ -1221,6 +1221,66 @@ router.post('/attendance/:attendanceId/cancel', async (req: Request, res: Respon
 });
 
 /**
+ * POST /api/participant/attendance/:attendanceId/camera-probe
+ *
+ * Record whether the browser could open the camera during a meeting.
+ *
+ * This answers the question blocking continuous video verification: can a
+ * browser read the camera while Zoom holds it? If yes, continuous
+ * photographic capture works for externally hosted meetings with no Zoom
+ * dependency. If no, it requires the Meeting SDK and per-participant OAuth.
+ *
+ * Stores only the OUTCOME - never an image, and nothing identifying beyond
+ * the attendance record it belongs to. Deliberately not gated on webcam
+ * consent, because no image is produced.
+ */
+router.post(
+  '/attendance/:attendanceId/camera-probe',
+  [
+    body('availability').isIn(['AVAILABLE', 'IN_USE', 'DENIED', 'NO_CAMERA', 'UNSUPPORTED', 'ERROR']),
+    body('detail').optional({ nullable: true }).isString().isLength({ max: 200 }),
+    body('platform').optional({ nullable: true }).isString().isLength({ max: 200 }),
+  ],
+  async (req: Request, res: Response) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, error: 'Validation failed' });
+      }
+
+      const participantId = req.user!.id;
+      const { attendanceId } = req.params;
+      const { availability, detail, platform } = req.body;
+
+      const attendance = await prisma.attendanceRecord.findFirst({
+        where: { id: attendanceId, participantId },
+        select: { id: true, metadata: true },
+      });
+      if (!attendance) {
+        return res.status(404).json({ success: false, error: 'Attendance record not found' });
+      }
+
+      // Keep every probe for this record: a camera that is free before the
+      // meeting and busy during it is itself the finding.
+      const md = (attendance.metadata as any) || {};
+      const probes = Array.isArray(md.cameraProbes) ? md.cameraProbes : [];
+      probes.push({ availability, detail: detail || null, platform: platform || null, at: new Date().toISOString() });
+
+      await prisma.attendanceRecord.update({
+        where: { id: attendanceId },
+        data: { metadata: { ...md, cameraProbes: probes.slice(-10) } },
+      });
+
+      logger.info(`📷 Camera probe for ${attendanceId}: ${availability}${detail ? ' (' + detail + ')' : ''}`);
+      res.json({ success: true });
+    } catch (error: any) {
+      logger.error('Camera probe error:', error);
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
+  }
+);
+
+/**
  * POST /api/participant/attendance/:attendanceId/webcam-consent
  *
  * Record whether the participant consents to webcam verification for this

@@ -466,6 +466,74 @@ router.get('/storage-health', async (_req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/admin/camera-probe-results
+ *
+ * Aggregate the camera availability probes collected during real meetings.
+ *
+ * This is the evidence for the single decision blocking continuous video
+ * verification: if browsers can open the camera while Zoom holds it,
+ * continuous photographic capture works for externally hosted meetings with
+ * no Zoom dependency. If they cannot, it requires the Meeting SDK and
+ * per-participant OAuth.
+ */
+router.get('/camera-probe-results', async (_req: Request, res: Response) => {
+  try {
+    const records = await prisma.attendanceRecord.findMany({
+      // Prisma's JSON null filters are awkward to type here; the probe
+      // extraction below skips records without probes anyway.
+      where: {},
+      select: { id: true, meetingName: true, metadata: true, joinTime: true },
+      orderBy: { joinTime: 'desc' },
+      take: 200,
+    });
+
+    const counts: Record<string, number> = {};
+    const samples: any[] = [];
+
+    for (const r of records) {
+      const probes = (r.metadata as any)?.cameraProbes;
+      if (!Array.isArray(probes)) continue;
+      for (const p of probes) {
+        counts[p.availability] = (counts[p.availability] || 0) + 1;
+        if (samples.length < 20) {
+          samples.push({
+            at: p.at,
+            availability: p.availability,
+            detail: p.detail,
+            platform: p.platform,
+            meeting: r.meetingName,
+          });
+        }
+      }
+    }
+
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const available = counts.AVAILABLE || 0;
+    const inUse = counts.IN_USE || 0;
+
+    res.json({
+      success: true,
+      data: {
+        totalProbes: total,
+        counts,
+        samples,
+        verdict:
+          total === 0
+            ? 'No probes recorded yet. A participant must attend a meeting through ProofMeet.'
+            : available > 0 && inUse === 0
+            ? 'Camera CAN be opened during meetings. Continuous browser capture is viable.'
+            : inUse > 0 && available === 0
+            ? 'Camera is held exclusively during meetings. Continuous capture needs the Meeting SDK.'
+            : 'Mixed results - likely platform-dependent. Review the samples.',
+      },
+    });
+  } catch (error: any) {
+    logger.error('Camera probe results error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
+
+/**
  * GET /api/admin/sync-statistics
  * Get detailed sync statistics
  */
